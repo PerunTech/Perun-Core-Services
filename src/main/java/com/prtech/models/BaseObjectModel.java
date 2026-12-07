@@ -1126,7 +1126,6 @@ public abstract class BaseObjectModel {
 			dqe.addItem(refQ);
 		}
 		dqe.setReturnType(mainDbt);
-		System.out.println(dqe.getSQLExpression());
 		result = svr.getObjects(dqe, rowLimit, offset);
 
 		return result;
