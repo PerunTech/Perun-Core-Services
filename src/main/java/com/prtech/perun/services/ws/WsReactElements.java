@@ -1652,11 +1652,8 @@ public class WsReactElements {
 									typetoGet.getItems().get(i).getVal(Rc.REFERENTIAL_FIELD).toString(),
 									obj1.getVal(tmpField), svr);
 							if (denormalizedField != null && denormalizedData != null) {
-								String candidateKey = readField;
-								if (jData.has(candidateKey)) {
-									candidateKey = tablesUsedArray[k] + "." + tmpField + "_"
-											+ fieldToRead.replaceFirst("tbl[0-9]_", "");
-								}
+								String candidateKey = getDenormalizedGridKey(tablesUsedArray[k], tmpField,
+										fieldToRead.replaceFirst("tbl[0-9]_", ""), readField, jData.keySet());
 								jData = addValueToJsonObject2(jData, denormalizedData, denormalizedField,
 										fieldToRead.replaceFirst("tbl[0-9]_", ""), candidateKey, doTranslate, svr);
 							}
@@ -3417,6 +3414,32 @@ public class WsReactElements {
 		return vData;
 	}
 
+	/** Keep the grid field list and row serialization on the same key convention. */
+	static String getDenormalizedGridKey(String tableName, String sourceField, String mnemonic,
+			String candidateKey, Set<String> existingKeys) {
+		return existingKeys.contains(candidateKey) ? tableName + "." + sourceField + "_" + mnemonic : candidateKey;
+	}
+
+	/** Add only the derived column; never rewrite an existing editable field. */
+	static void addDenormalizedGridField(JsonArray fields, JsonObject referencedField, String tableName,
+			String sourceField, String mnemonic, String displayName) {
+		if (!referencedField.has("key"))
+			return;
+		Set<String> existingKeys = new LinkedHashSet<>();
+		for (JsonElement element : fields) {
+			JsonObject field = element.getAsJsonObject();
+			if (field.has("key"))
+				existingKeys.add(field.get("key").getAsString());
+		}
+		JsonObject field = referencedField.deepCopy();
+		field.addProperty("key", getDenormalizedGridKey(tableName, sourceField, mnemonic,
+				referencedField.get("key").getAsString(), existingKeys));
+		field.addProperty("editable", false);
+		if (displayName != null)
+			field.addProperty("name", displayName);
+		fields.add(field);
+	}
+
 	/**
 	 * Web service to return Json list of the fields that are fields in the table,
 	 * it will also add all necessary SVAROG fields, it will also look for display
@@ -3460,7 +3483,6 @@ public class WsReactElements {
 				}
 			}
 			DbDataObject tempDboField = null;
-			LinkedHashMap<String, JsonObject> processedFields = new LinkedHashMap<String, JsonObject>();
 			for (int i = 0; i < typetoGet.getItems().size(); i++) {
 				tempDboField = typetoGet.getItems().get(i);
 				String tmpField = tempDboField.getVal(Rc.FIELD_NAME).toString();
@@ -3468,7 +3490,6 @@ public class WsReactElements {
 					JsonObject tryObject = prapareObjectField1(tableName, tempDboField, svr);
 					if (tryObject.toString().length() > 5) {
 						jArray.add(tryObject);
-						processedFields.put(tmpField, tryObject);
 					}
 					if (tmpField.equals(Rc.LABEL_CODE)) {
 						JsonObject tmpJsonObj = (new Gson()).fromJson(tryObject, JsonObject.class);
@@ -3495,28 +3516,10 @@ public class WsReactElements {
 							DbDataObject denormalizedField = findField(refTable, mnemonic, svr);
 							tryObject = prapareObjectField1(refTable, denormalizedField, svr);
 
-							tryObject.addProperty("key", tableName + "." + tmpField + "_" + mnemonic);
-							tryObject.addProperty("editable", false);
-							if (jsonreactGUI.has("denormalizedLabelCode")) {
-								tryObject.addProperty("name", I18n.getText(getLocaleId(svr),
-										jsonreactGUI.get("denormalizedLabelCode").getAsString()));
-							}
-							JsonObject prevObj = processedFields.get(mnemonic);
-							if (prevObj != null) {
-								prevObj.addProperty("key", tableName + "." + mnemonic);
-								prevObj.addProperty("editable", false);
-								JsonObject prevJsonReactGUI = (new Gson())
-										.fromJson(tempDboField.getVal(Rc.GUI_METADATA).toString(), JsonObject.class);
-								if (prevJsonReactGUI.has("denormalizedLabelCode")) {
-									prevObj.addProperty("name", I18n.getText(getLocaleId(svr),
-											prevJsonReactGUI.get("denormalizedLabelCode").getAsString()));
-								}
-							} else {
-								processedFields.put(mnemonic, tryObject);
-							}
-
-							if (tryObject.toString().length() > 5)
-								jArray.add(tryObject);
+							String displayName = jsonreactGUI.has("denormalizedLabelCode")
+									? I18n.getText(getLocaleId(svr), jsonreactGUI.get("denormalizedLabelCode").getAsString())
+									: null;
+							addDenormalizedGridField(jArray, tryObject, tableName, tmpField, mnemonic, displayName);
 						}
 					}
 				}
