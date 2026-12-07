@@ -491,7 +491,7 @@ public abstract class BaseObjectModel {
 		this.setSvWorkflow(sww);
 		errorsList = onStatusChange(newStatus, svr, svw);
 		DbDataObject dbo = getDbObj();
-		if (null == errorsList || errorsList.isEmpty()) {
+		if (errorsList.isEmpty()) {
 			sww.moveObject(dbo, newStatus, autoCommit);
 		}
 
