@@ -1028,7 +1028,7 @@ public abstract class BaseObjectModel {
 		    boolean found = isFieldNamePresentInSearchParams(searchParams, fieldName);
 
 		    if (!found && refFieldName != null && !refFieldName.isEmpty()) {
-		        found = isPresent(searchParams, refFieldName + "." + fieldName);
+		        found = isFieldNamePresentInSearchParams(searchParams, refFieldName + "." + fieldName);
 		    }
 
 		    if (found) {
@@ -1399,7 +1399,7 @@ public abstract class BaseObjectModel {
 		return false;
 	}
 	
-	private static boolean isPresent(JsonObject params, String key) {
+	private static boolean isFieldNamePresentInSearchParams(JsonObject params, String key) {
 	    return params.has(key) && !params.get(key).isJsonNull();
 	}
 
