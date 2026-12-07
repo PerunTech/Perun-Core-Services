@@ -1022,7 +1022,7 @@ public abstract class BaseObjectModel {
 
 		Boolean hasSearchParams = false;
 		for (SearchField field : getSearchableFields()) {
-			if (searchParams.has(field.getFieldName()) && !searchParams.get(field.getFieldName()).isJsonNull()) {
+			if (getSearchParameter(searchParams, field) != null) {
 				hasSearchParams = true;
 				break;
 			}
@@ -1291,12 +1291,14 @@ public abstract class BaseObjectModel {
 		return result.toString();
 	}
 
-	private Boolean addSearchCriterion(JsonObject searchParams, SearchField field, DbSearchExpression dbse)
+	static Boolean addSearchCriterion(JsonObject searchParams, SearchField field, DbSearchExpression dbse)
 			throws SvException {
 		Object value = null;
 		DbCompareOperand operand = null;
-		JsonElement element = searchParams.has(field.getFieldName())
-				&& !searchParams.get(field.getFieldName()).isJsonNull() ? searchParams.get(field.getFieldName()) : null;
+		String fieldName = field.getFieldName();
+		if (field.isDenormalized())
+			fieldName = fieldName.substring(fieldName.lastIndexOf('.') + 1);
+		JsonElement element = getSearchParameter(searchParams, field);
 
 		if (element != null && !element.isJsonNull()) {
 			JsonPrimitive primitive = element.getAsJsonPrimitive();
@@ -1327,7 +1329,7 @@ public abstract class BaseObjectModel {
 		}
 
 		if (value != null && operand != null) {
-			DbSearchCriterion dbc = new DbSearchCriterion(field.getFieldName(), operand, value);
+			DbSearchCriterion dbc = new DbSearchCriterion(fieldName, operand, value);
 			dbse.addDbSearchItem(dbc);
 			return true;
 		}
@@ -1340,7 +1342,7 @@ public abstract class BaseObjectModel {
 	 * Matches the value as a whole token: alone, first, last, or in the middle of
 	 * the delimited list.
 	 */
-	private boolean addMultiSelectCriterion(SearchField field, String stringValue, DbSearchExpression dbse)
+	private static boolean addMultiSelectCriterion(SearchField field, String stringValue, DbSearchExpression dbse)
 			throws SvException {
 		String sep = SvConf.getMultiSelectSeparator();
 		DbCompareOperand operand = field.isIgnoreCase() ? DbCompareOperand.ILIKE : DbCompareOperand.LIKE;
@@ -1360,7 +1362,7 @@ public abstract class BaseObjectModel {
 		return true;
 	}
 
-	private boolean isDateString(String str) {
+	private static boolean isDateString(String str) {
 		if (str == null || str.trim().isEmpty()) {
 			return false;
 		}
@@ -1379,6 +1381,20 @@ public abstract class BaseObjectModel {
 		}
 
 		return false;
+	}
+	
+	/** Use the same parameter lookup for validation and criterion construction. */
+	static JsonElement getSearchParameter(JsonObject params, SearchField field) {
+		JsonElement value = params.get(field.getFieldName());
+		if (value != null && !value.isJsonNull())
+			return value;
+		String refField = field.getRefField();
+		if (refField != null && !refField.isEmpty()) {
+			value = params.get(refField + "." + field.getFieldName());
+			if (value != null && !value.isJsonNull())
+				return value;
+		}
+		return null;
 	}
 
 	/**
