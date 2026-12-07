@@ -1022,10 +1022,19 @@ public abstract class BaseObjectModel {
 
 		Boolean hasSearchParams = false;
 		for (SearchField field : getSearchableFields()) {
-			if (searchParams.has(field.getFieldName()) && !searchParams.get(field.getFieldName()).isJsonNull()) {
-				hasSearchParams = true;
-				break;
-			}
+			String fieldName = field.getFieldName();
+		    String refFieldName = field.getRefField();
+
+		    boolean found = isFieldNamePresentInSearchParams(searchParams, fieldName);
+
+		    if (!found && refFieldName != null && !refFieldName.isEmpty()) {
+		        found = isPresent(searchParams, refFieldName + "." + fieldName);
+		    }
+
+		    if (found) {
+		        hasSearchParams = true;
+		        break;
+		    }
 		}
 
 		if (!hasSearchParams) {
@@ -1117,6 +1126,7 @@ public abstract class BaseObjectModel {
 			dqe.addItem(refQ);
 		}
 		dqe.setReturnType(mainDbt);
+		System.out.println(dqe.getSQLExpression());
 		result = svr.getObjects(dqe, rowLimit, offset);
 
 		return result;
@@ -1295,6 +1305,14 @@ public abstract class BaseObjectModel {
 			throws SvException {
 		Object value = null;
 		DbCompareOperand operand = null;
+		String fieldName = "";
+		if (field.isDenormalized()) {
+			String[] fieldProps = field.getFieldName().split("\\.");
+			fieldName = fieldProps == null ? fieldName : fieldProps.length > 1 ? fieldProps[1] : fieldProps[0];
+		} else {
+			fieldName = field.getFieldName();
+		}
+		
 		JsonElement element = searchParams.has(field.getFieldName())
 				&& !searchParams.get(field.getFieldName()).isJsonNull() ? searchParams.get(field.getFieldName()) : null;
 
@@ -1327,7 +1345,7 @@ public abstract class BaseObjectModel {
 		}
 
 		if (value != null && operand != null) {
-			DbSearchCriterion dbc = new DbSearchCriterion(field.getFieldName(), operand, value);
+			DbSearchCriterion dbc = new DbSearchCriterion(fieldName, operand, value);
 			dbse.addDbSearchItem(dbc);
 			return true;
 		}
@@ -1379,6 +1397,10 @@ public abstract class BaseObjectModel {
 		}
 
 		return false;
+	}
+	
+	private static boolean isPresent(JsonObject params, String key) {
+	    return params.has(key) && !params.get(key).isJsonNull();
 	}
 
 	/**

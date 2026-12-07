@@ -3460,13 +3460,16 @@ public class WsReactElements {
 				}
 			}
 			DbDataObject tempDboField = null;
+			LinkedHashMap<String, JsonObject> processedFields = new LinkedHashMap<String, JsonObject>();
 			for (int i = 0; i < typetoGet.getItems().size(); i++) {
 				tempDboField = typetoGet.getItems().get(i);
 				String tmpField = tempDboField.getVal(Rc.FIELD_NAME).toString();
 				if (processField(tmpField)) {
 					JsonObject tryObject = prapareObjectField1(tableName, tempDboField, svr);
-					if (tryObject.toString().length() > 5)
+					if (tryObject.toString().length() > 5) {
 						jArray.add(tryObject);
+						processedFields.put(tmpField, tryObject);
+					}
 					if (tmpField.equals(Rc.LABEL_CODE)) {
 						JsonObject tmpJsonObj = (new Gson()).fromJson(tryObject, JsonObject.class);
 						tmpJsonObj.addProperty("key", "FIELD." + tryObject.get("key").getAsString());
@@ -3491,22 +3494,25 @@ public class WsReactElements {
 							String refTable = tempDboField.getVal(Rc.REFERENTIAL_TABLE).toString();
 							DbDataObject denormalizedField = findField(refTable, mnemonic, svr);
 							tryObject = prapareObjectField1(refTable, denormalizedField, svr);
-							String candidateKey = tryObject.get("key").getAsString();
-							boolean collides = false;
-							for (int k = 0; k < jArray.size(); k++) {
-								JsonObject existing = (JsonObject) jArray.get(k);
-								if (existing.has("key") && existing.get("key").getAsString().equals(candidateKey)) {
-									collides = true;
-									break;
-								}
-							}
 
-							if (collides) {
-								tryObject.addProperty("key", tableName + "." + tmpField + "_" + mnemonic);
-								tryObject.addProperty("editable", false);
-								if (jsonreactGUI.has("denormalizedLabelCode"))
-									tryObject.addProperty("name", I18n.getText(getLocaleId(svr),
-											jsonreactGUI.get("denormalizedLabelCode").getAsString()));
+							tryObject.addProperty("key", tableName + "." + tmpField + "_" + mnemonic);
+							tryObject.addProperty("editable", false);
+							if (jsonreactGUI.has("denormalizedLabelCode")) {
+								tryObject.addProperty("name", I18n.getText(getLocaleId(svr),
+										jsonreactGUI.get("denormalizedLabelCode").getAsString()));
+							}
+							JsonObject prevObj = processedFields.get(mnemonic);
+							if (prevObj != null) {
+								prevObj.addProperty("key", tableName + "." + mnemonic);
+								prevObj.addProperty("editable", false);
+								JsonObject prevJsonReactGUI = (new Gson())
+										.fromJson(tempDboField.getVal(Rc.GUI_METADATA).toString(), JsonObject.class);
+								if (prevJsonReactGUI.has("denormalizedLabelCode")) {
+									prevObj.addProperty("name", I18n.getText(getLocaleId(svr),
+											prevJsonReactGUI.get("denormalizedLabelCode").getAsString()));
+								}
+							} else {
+								processedFields.put(mnemonic, tryObject);
 							}
 
 							if (tryObject.toString().length() > 5)
