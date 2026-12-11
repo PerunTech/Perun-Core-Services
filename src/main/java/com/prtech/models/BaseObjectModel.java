@@ -1,5 +1,7 @@
 package com.prtech.models;
 
+import java.util.EnumSet;
+
 import java.lang.reflect.Field;
 import java.sql.Date;
 import java.text.SimpleDateFormat;
@@ -286,6 +288,27 @@ public abstract class BaseObjectModel {
 	 * @return Name of the table
 	 */
 	public abstract String getTableName();
+
+	public final EnumSet<DocumentAttachmentConfig.Action> getDocumentAttachmentActions(SvReader reader,
+			Long parentId, String contextCode, String documentType) throws SvException {
+		Long typeId = SvReader.getTypeIdByName(getTableName());
+		EnumSet<DocumentAttachmentConfig.Action> actions = DocumentAttachmentConfig.getAllowedActions(
+				reader, contextCode, typeId, parentId, documentType);
+		if (!actions.isEmpty()) {
+			DbDataObject parent = reader.getObjectById(parentId, typeId, null);
+			if (parent == null) {
+				actions.clear();
+			} else {
+				restrictDocumentAttachmentActions(reader, parent, contextCode, documentType, actions);
+			}
+		}
+		return actions;
+	}
+
+	/** Removes configured grants when the parent workflow or ownership requires it. */
+	protected void restrictDocumentAttachmentActions(SvReader reader, DbDataObject parent, String contextCode,
+			String documentType, EnumSet<DocumentAttachmentConfig.Action> actions) throws SvException {
+	}
 
 	public DbDataObject setValues(DbDataObject obj) {
 		obj.setPkid(this.pkid);
