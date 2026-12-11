@@ -1,7 +1,5 @@
 package com.prtech.perun.services.ws;
 
-import com.prtech.models.DocumentAttachmentConfig;
-
 import java.util.ArrayList;
 
 import com.prtech.menu.manager.CC;
@@ -511,7 +509,6 @@ public class DbInit implements IDbInit {
 		dbtList.add(addSortOrder(dbtt));
 		dbtt = DbInit.createSequencePattern();
 		dbtList.add(addSortOrder(dbtt));
-		dbtList.add(addSortOrder(DocumentAttachmentConfig.createConfigTable()));
 		return dbtList;
 	}
 
