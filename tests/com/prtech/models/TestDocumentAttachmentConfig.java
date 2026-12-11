@@ -4,7 +4,9 @@ import static com.prtech.models.DocumentAttachmentConfig.Action.DELETE;
 import static com.prtech.models.DocumentAttachmentConfig.Action.READ;
 import static com.prtech.models.DocumentAttachmentConfig.Action.REPLACE;
 import static com.prtech.models.DocumentAttachmentConfig.Action.UPLOAD;
+import static com.prtech.svarog_common.DbDataField.DbFieldType.NUMERIC;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.util.EnumSet;
 import java.util.List;
@@ -12,9 +14,28 @@ import java.util.Set;
 
 import org.junit.Test;
 
+import com.prtech.perun.services.ws.DbInit;
+import com.prtech.svarog_common.DbDataField;
 import com.prtech.svarog_common.DbDataObject;
+import com.prtech.svarog_common.DbDataTable;
 
 public class TestDocumentAttachmentConfig {
+	@Test
+	public void registersATableThatFitsSvarogMetadata() {
+		DbDataTable table = new DbInit().getCustomObjectTypes().stream()
+				.filter(item -> DocumentAttachmentConfig.CONFIG_TABLE.equals(item.getDbTableName()))
+				.findFirst().orElseThrow();
+		assertTrue("SVAROG TABLE_NAME allows 25 characters", table.getDbTableName().length() <= 25);
+		assertEquals("document_attachment_config", table.getLabel_code());
+
+		DbDataField pkid = table.getDbTableFields()[0];
+		assertEquals("PKID", pkid.getDbFieldName());
+		assertEquals(NUMERIC, pkid.getDbFieldType());
+		assertEquals(Integer.valueOf(18), pkid.getDbFieldSize());
+		assertEquals(Integer.valueOf(0), pkid.getDbFieldScale());
+		assertEquals(Boolean.FALSE, pkid.getIsNull());
+		assertEquals(Boolean.TRUE, pkid.getIsPrimaryKey());
+	}
 	@Test
 	public void combinesGrantsForTheSameDocumentAcrossUserGroups() {
 		DbDataObject config = new DbDataObject();
