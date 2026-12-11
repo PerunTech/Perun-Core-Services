@@ -84,6 +84,7 @@ public class Activator implements BundleActivator {
 		ArrayList<Class<?>> list = new ArrayList<Class<?>>();
 		list.add(WsSecurityActions.class);
 		list.add(WsReactElements.class);
+		list.add(WsDocumentAttachments.class);
 		list.add(WsConf.class);
 		list.add(ElementBuilder.class);
 		list.add(WsAdminConsole.class);
