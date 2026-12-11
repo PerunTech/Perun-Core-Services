@@ -58,14 +58,12 @@ import org.locationtech.jts.geom.Polygon;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.reflect.TypeToken;
 import com.prtech.perun.PerunUtil;
 import com.prtech.svarog.CodeList;
 import com.prtech.svarog.I18n;
-import com.prtech.svarog.Sv;
 import com.prtech.svarog.SvComplexCache;
 import com.prtech.svarog.SvConf;
 import com.prtech.svarog.SvConversation;
@@ -82,7 +80,6 @@ import com.prtech.svarog.SvReader;
 import com.prtech.svarog.SvRelationCache;
 import com.prtech.svarog.SvSDITile;
 import com.prtech.svarog.SvUtil;
-import com.prtech.svarog.SvWorkflow;
 import com.prtech.svarog.SvWriter;
 import com.prtech.svarog.svCONST;
 import com.prtech.svarog_common.DbDataArray;
@@ -1652,10 +1649,10 @@ public class WsReactElements {
 									typetoGet.getItems().get(i).getVal(Rc.REFERENTIAL_FIELD).toString(),
 									obj1.getVal(tmpField), svr);
 							if (denormalizedField != null && denormalizedData != null) {
-								String candidateKey = getDenormalizedGridKey(tablesUsedArray[k], tmpField,
-										fieldToRead.replaceFirst("tbl[0-9]_", ""), readField, jData.keySet());
-								jData = addValueToJsonObject2(jData, denormalizedData, denormalizedField,
-										fieldToRead.replaceFirst("tbl[0-9]_", ""), candidateKey, doTranslate, svr);
+								DbDataObject tempField = new DbDataObject();
+								tempField.fromSimpleJson(denormalizedField.toSimpleJson());
+								tempField.setVal(Rc.FIELD_NAME, readField);
+								jData = addValueToJsonObject1(jData, denormalizedData, tempField);
 							}
 						}
 					}
@@ -2080,14 +2077,14 @@ public class WsReactElements {
 								Long.valueOf(tmpField.getVal("CODE_LIST_ID").toString()), true);
 						tmpS = tmpS.replace("[", "").replace("]", "").trim();
 						String sep = tmpS.contains(";") ? ";" : ",";
-						// String[] cArray = tmpS.split(sep);
+						//String[] cArray = tmpS.split(sep);
 						String[] cArray = tmpS.split("\\s*" + sep + "\\s*");
 						for (String key : cArray) {
 							String trimmedKey = key.trim();
 							String labelCode = listMap.get(trimmedKey);
 							String translated = (labelCode != null && !labelCode.isEmpty())
 									? I18n.getText(getLocaleId(svr), labelCode)
-									: trimmedKey;
+									: trimmedKey; 
 							if (trResBuild.length() > 0)
 								trResBuild.append(", ");
 
@@ -3414,32 +3411,6 @@ public class WsReactElements {
 		return vData;
 	}
 
-	/** Keep the grid field list and row serialization on the same key convention. */
-	static String getDenormalizedGridKey(String tableName, String sourceField, String mnemonic,
-			String candidateKey, Set<String> existingKeys) {
-		return existingKeys.contains(candidateKey) ? tableName + "." + sourceField + "_" + mnemonic : candidateKey;
-	}
-
-	/** Add only the derived column; never rewrite an existing editable field. */
-	static void addDenormalizedGridField(JsonArray fields, JsonObject referencedField, String tableName,
-			String sourceField, String mnemonic, String displayName) {
-		if (!referencedField.has("key"))
-			return;
-		Set<String> existingKeys = new LinkedHashSet<>();
-		for (JsonElement element : fields) {
-			JsonObject field = element.getAsJsonObject();
-			if (field.has("key"))
-				existingKeys.add(field.get("key").getAsString());
-		}
-		JsonObject field = referencedField.deepCopy();
-		field.addProperty("key", getDenormalizedGridKey(tableName, sourceField, mnemonic,
-				referencedField.get("key").getAsString(), existingKeys));
-		field.addProperty("editable", false);
-		if (displayName != null)
-			field.addProperty("name", displayName);
-		fields.add(field);
-	}
-
 	/**
 	 * Web service to return Json list of the fields that are fields in the table,
 	 * it will also add all necessary SVAROG fields, it will also look for display
@@ -3488,9 +3459,8 @@ public class WsReactElements {
 				String tmpField = tempDboField.getVal(Rc.FIELD_NAME).toString();
 				if (processField(tmpField)) {
 					JsonObject tryObject = prapareObjectField1(tableName, tempDboField, svr);
-					if (tryObject.toString().length() > 5) {
+					if (tryObject.toString().length() > 5)
 						jArray.add(tryObject);
-					}
 					if (tmpField.equals(Rc.LABEL_CODE)) {
 						JsonObject tmpJsonObj = (new Gson()).fromJson(tryObject, JsonObject.class);
 						tmpJsonObj.addProperty("key", "FIELD." + tryObject.get("key").getAsString());
@@ -3508,18 +3478,15 @@ public class WsReactElements {
 									JsonObject.class);
 						if (jsonObj != null && jsonObj.has(Rc.REACT))
 							jsonreactGUI = (JsonObject) jsonObj.get(Rc.REACT);
-						if (jsonreactGUI != null && jsonreactGUI.has(Rc.DENORMALIZED_MNEMONIC)
-								&& (!jsonreactGUI.has("denormalizeVisible")
-										|| jsonreactGUI.get("denormalizeVisible").getAsBoolean())) {
-							String mnemonic = jsonreactGUI.get(Rc.DENORMALIZED_MNEMONIC).getAsString();
-							String refTable = tempDboField.getVal(Rc.REFERENTIAL_TABLE).toString();
-							DbDataObject denormalizedField = findField(refTable, mnemonic, svr);
-							tryObject = prapareObjectField1(refTable, denormalizedField, svr);
-
-							String displayName = jsonreactGUI.has("denormalizedLabelCode")
-									? I18n.getText(getLocaleId(svr), jsonreactGUI.get("denormalizedLabelCode").getAsString())
-									: null;
-							addDenormalizedGridField(jArray, tryObject, tableName, tmpField, mnemonic, displayName);
+						if (jsonreactGUI.has(Rc.DENORMALIZED_MNEMONIC) && (!jsonreactGUI.has("denormalizeVisible")
+								|| jsonreactGUI.get("denormalizeVisible").getAsBoolean())) {
+							DbDataObject denormalizedField = findField(
+									tempDboField.getVal(Rc.REFERENTIAL_TABLE).toString(),
+									jsonreactGUI.get(Rc.DENORMALIZED_MNEMONIC).getAsString(), svr);
+							tryObject = prapareObjectField1(tempDboField.getVal(Rc.REFERENTIAL_TABLE).toString(),
+									denormalizedField, svr);
+							if (tryObject.toString().length() > 5)
+								jArray.add(tryObject);
 						}
 					}
 				}
@@ -5041,8 +5008,7 @@ public class WsReactElements {
 					// if this is first object in group create the group obect,
 					// if not, retreve it, add it to exising and put it back
 					if (jsonUISchema != null) {
-						fillTableUISchemaData(gson, jsonData, svr, jsonreactGUI, jsonUISchema, tempDboField, tmpField,
-								true);
+						fillTableUISchemaData(gson, jsonData, svr, jsonreactGUI, jsonUISchema, tempDboField, tmpField);
 					}
 				}
 				if ("GEOM".equalsIgnoreCase(tmpField)) {
@@ -5067,8 +5033,6 @@ public class WsReactElements {
 	 * string with the same field name to be paired to the object returned by
 	 * getTableJSONSchema WS
 	 * 
-	 * using {@link #getTableUISchemaOverride} with shouldGroupFields set to true
-	 * 
 	 * @param sessionId Session ID (SID) of the web communication between browser
 	 *                  and web server
 	 * @param tableName String table name for which we want to insert new element
@@ -5081,32 +5045,6 @@ public class WsReactElements {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response getTableUISchemaOverride(@PathParam("sessionId") String sessionId,
 			@PathParam("table_name") String tableName, @Context HttpServletRequest httpRequest) {
-		return getTableUISchemaOverride(sessionId, tableName, true, httpRequest);
-	}
-
-	/**
-	 * Web service to get the schema for react UI , UI schema to be stored in
-	 * SVAROG_FIELDS , field GUI_METADATA sub_object "react" , sub_object
-	 * "uischema", it will just read the full object as it is and add it to return
-	 * string with the same field name to be paired to the object returned by
-	 * getTableJSONSchema WS
-	 * 
-	 * @param sessionId         Session ID (SID) of the web communication between
-	 *                          browser and web server
-	 * @param tableName         String table name for which we want to insert new
-	 *                          element (record)
-	 * 
-	 * @param shouldGroupFields Boolean specifying if fields should be grouped by
-	 *                          groupPath
-	 * 
-	 * @return Json string with UI json for all fields in the table
-	 */
-	@Path("/getTableUISchemaOverride/{sessionId}/{shouldGroupFields}/{table_name}")
-	@GET
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response getTableUISchemaOverride(@PathParam("sessionId") String sessionId,
-			@PathParam("table_name") String tableName, @PathParam("shouldGroupFields") Boolean shouldGroupFields,
-			@Context HttpServletRequest httpRequest) {
 		Gson gson = new Gson();
 		JsonObject jsonData = new JsonObject();
 		try (SvReader svr = new SvReader(sessionId);) {
@@ -5122,7 +5060,7 @@ public class WsReactElements {
 				String tmpField = tempDboField.getVal(Rc.FIELD_NAME).toString();
 				if (processField(tmpField)) {
 					if (tempDboField.getVal(Rc.GUI_METADATA) != null)
-						jsonObj = gson.fromJson(tempDboField.getVal(Rc.GUI_METADATA).toString(), JsonObject.class);
+						jsonObj = (JsonObject) tempDboField.getVal(Rc.GUI_METADATA);
 					if (jsonObj != null && jsonObj.has(Rc.REACT)) {
 						jsonreactGUI = (JsonObject) jsonObj.get(Rc.REACT);
 						if (jsonreactGUI.has(Rc.OVERRIDE_READONLY)
@@ -5137,8 +5075,7 @@ public class WsReactElements {
 						}
 					}
 					if (jsonUISchema != null) {
-						fillTableUISchemaData(gson, jsonData, svr, jsonreactGUI, jsonUISchema, tempDboField, tmpField,
-								shouldGroupFields);
+						fillTableUISchemaData(gson, jsonData, svr, jsonreactGUI, jsonUISchema, tempDboField, tmpField);
 					}
 				}
 				if ("GEOM".equalsIgnoreCase(tmpField)) {
@@ -5156,14 +5093,10 @@ public class WsReactElements {
 	}
 
 	private void fillTableUISchemaData(Gson gson, JsonObject jsonData, SvReader svr, JsonObject jsonreactGUI,
-			JsonObject jsonUISchema, DbDataObject tempDboField, String tmpField, Boolean shouldGroupFields)
-			throws SvException {
+			JsonObject jsonUISchema, DbDataObject tempDboField, String tmpField) throws SvException {
 		Boolean visible = false;
 		Boolean readonly = false;
-		if (shouldGroupFields)
-			addUISchemaToGroupPath(jsonData, jsonreactGUI, jsonUISchema, tmpField);
-		else
-			jsonData.add(tmpField, jsonUISchema);
+		addUISchemaToGroupPath(jsonData, jsonreactGUI, jsonUISchema, tmpField);
 
 		if (tempDboField.getVal(Rc.REFERENTIAL_TABLE) != null && tempDboField.getVal(Rc.REFERENTIAL_FIELD) != null
 				&& jsonreactGUI != null && jsonreactGUI.has(Rc.DENORMALIZED_MNEMONIC)) {
@@ -7252,13 +7185,11 @@ public class WsReactElements {
 			@PathParam("tableName2") String tableName2, @PathParam("linkName") String linkName,
 			@Context HttpServletRequest httpRequest) {
 		ResponseHandler jrh = new ResponseHandler();
-		String localeId = SvConf.getDefaultLocale();
 		boolean isReverse = false;
 		DbDataObject obj1 = null;
 		DbDataObject obj2 = null;
 		DbDataObject linkObject = null;
 		try (SvReader svr = new SvReader(sessionId); SvWriter svw = new SvWriter(svr);) {
-			localeId = svr.getUserLocaleId(svr.getInstanceUser());
 			Long tableId1 = findTableType(tableName1);
 			Long tableId2 = findTableType(tableName2);
 			DbDataObject dbLink = null;
@@ -7267,7 +7198,7 @@ public class WsReactElements {
 				obj1 = svr.getObjectById(objectId1, tableId1, null);
 				obj2 = svr.getObjectById(objectId2, tableId2, null);
 				if (obj1 != null && obj2 != null)
-					dbLink = findLink(getTableNameById(tableId1, svr), linkName, getTableNameById(tableId2, svr), svr);
+					dbLink = findLink(getTableNameById(tableId1, svr), linkName, svr);
 				else
 					throw new SvException("object.not_found", null);
 			}
@@ -7307,8 +7238,9 @@ public class WsReactElements {
 						DbDataObject linkIt = linkExist.getItems().get(0);
 						svw.deleteObject(linkIt);
 						svw.dbCommit();
-						jrh.create(MessageType.SUCCESS, I18n.getText(localeId, "link.success.invalidate"),
-								I18n.getText(localeId, "link.success.invalidate"), new JsonObject());
+						jrh.create(MessageType.SUCCESS, "link.success.invalidate", "link.success.invalidate",
+								new JsonObject());
+
 					}
 				} else
 					return Response.status(401).entity("link.not_found").build();
@@ -7950,200 +7882,6 @@ public class WsReactElements {
 
 		}
 		return Response.status(200).entity(jrh.getAll().toString()).build();
-	}
-
-	@Path("/changeStatusMultiple/{sessionId}")
-	@POST
-	@Consumes(MediaType.APPLICATION_JSON)
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response changeStatusMultiple(@PathParam("sessionId") String sessionId, String entity,
-			@Context HttpServletRequest httpRequest) {
-		ResponseHandler jrh = new ResponseHandler();
-		JsonObject requestData = new JsonObject();
-		JsonArray selectedObjects = new JsonArray();
-		JsonArray changedObjects = new JsonArray();
-		List<String> msgHolder = new ArrayList<String>(0);
-		List<String> errorMsgHolder = new ArrayList<String>(0);
-		String localeId = SvConf.getDefaultLocale();
-		String tableName = CC.EMPTY_STRING;
-		String toStatus = CC.EMPTY_STRING;
-		Long objectTypeId = null;
-		int successCount = 0;
-
-		try (SvReader svr = new SvReader(sessionId);
-				SvWriter svw = new SvWriter(svr);
-				SvWorkflow sww = new SvWorkflow(svw);
-				MassActionTransaction transaction = new MassActionTransaction(svw, sww, "change status multiple")) {
-			setAutoCommit(Arrays.asList(svr, svw, sww), false);
-			localeId = svr.getUserLocaleId(svr.getInstanceUser());
-
-			try {
-				requestData = new Gson().fromJson(entity, JsonObject.class);
-			} catch (JsonSyntaxException e) {
-				jrh.create(MessageType.ERROR, I18n.getText(localeId, "error.bad_json"), CC.EMPTY_STRING,
-						new JsonObject());
-				return Response.ok(jrh.getAll().toString()).build();
-			}
-			if (requestData == null) {
-				jrh.create(MessageType.ERROR, I18n.getText(localeId, "error.bad_json"), CC.EMPTY_STRING,
-						new JsonObject());
-				return Response.ok(jrh.getAll().toString()).build();
-			}
-
-			tableName = getStringFromJson(requestData, "objectType", "tableName", Rc.TABLE_NAME);
-			if (tableName == null || tableName.isEmpty()) {
-				jrh.create(MessageType.ERROR, I18n.getText(localeId, "perun.error.objectTableNotFound"),
-						Rc.TABLE_NAME, new JsonObject());
-				return Response.ok(jrh.getAll().toString()).build();
-			}
-			objectTypeId = SvReader.getTypeIdByName(tableName);
-
-			toStatus = getStatusFromRequest(requestData);
-			if (toStatus == null || toStatus.isEmpty()) {
-				jrh.create(MessageType.ERROR, I18n.getText(localeId, "perun.error.changeStatus"), Rc.STATUS,
-						new JsonObject());
-				return Response.ok(jrh.getAll().toString()).build();
-			}
-
-			if (!requestData.has("objArray") || !requestData.get("objArray").isJsonArray()) {
-				jrh.create(MessageType.ERROR, I18n.getText(localeId, "perun.error.objectTableNotFound"), "objArray",
-						new JsonObject());
-				return Response.ok(jrh.getAll().toString()).build();
-			} else {
-				selectedObjects = requestData.getAsJsonArray("objArray");
-			}
-
-			if (selectedObjects.size() == 0) {
-				jrh.create(MessageType.ERROR, I18n.getText(localeId, "perun.error.objectTableNotFound"), "objArray",
-						new JsonObject());
-				return Response.ok(jrh.getAll().toString()).build();
-			}
-
-			for (int i = 0; i < selectedObjects.size(); i++) {
-				JsonObject selectedObject = selectedObjects.get(i).getAsJsonObject();
-				Long selectedObjectId = getSelectedObjectId(selectedObject, tableName);
-
-				if (selectedObjectId == null || selectedObjectId.equals(0L)) {
-					errorMsgHolder.add(I18n.getText(localeId, "perun.error.objectTableNotFound") + " (row: " + i + ")");
-					continue;
-				}
-
-				DbDataObject dboToChangeStatus = svr.getObjectById(selectedObjectId, objectTypeId, null);
-				if (dboToChangeStatus == null) {
-					errorMsgHolder.add(I18n.getText(localeId, "perun.error.objectTableNotFound") + " (ID: "
-							+ selectedObjectId.toString() + ")");
-					continue;
-				}
-
-				if (dboToChangeStatus.getObjectType().equals(svCONST.OBJECT_TYPE_FORM_TYPE)) {
-					DbDataObject formTypeObject = new DbDataObject();
-					formTypeObject.fromJson(dboToChangeStatus.toJson());
-					dboToChangeStatus = formTypeObject;
-				}
-
-				try {
-					sww.moveObject(dboToChangeStatus, toStatus, false);
-					changedObjects.add(dboToChangeStatus.toSimpleJson());
-					successCount++;
-				} catch (SvException e) {
-					errorMsgHolder.add(I18n.getText(localeId, "perun.error.changeStatus") + " (ID: "
-							+ selectedObjectId.toString() + "): " + e.getFormattedMessage());
-				}
-			}
-
-			if (!errorMsgHolder.isEmpty()) {
-				msgHolder.add(I18n.getText(localeId, "perun.error.changeStatus") + " (" + successCount + "/"
-						+ selectedObjects.size() + ")");
-				jrh.create(MessageType.ERROR, I18n.getText(localeId, "perun.error.changeStatus"),
-						String.join("\n\n", msgHolder) + "\n\n" + buildAllOrNothingError(errorMsgHolder),
-						new JsonObject());
-				return Response.ok(jrh.getAll().toString()).build();
-			}
-
-			transaction.commit();
-			jrh.create(MessageType.SUCCESS, I18n.getText(localeId, "perun.success.changeStatus"), CC.EMPTY_STRING,
-					changedObjects);
-		} catch (Exception e) {
-			return PerunUtil.handleException(e, "Error changing status");
-
-		}
-		return Response.status(200).entity(jrh.getAll().toString()).build();
-	}
-
-	private String getStringFromJson(JsonObject jsonData, String... fieldNames) {
-		if (jsonData == null)
-			return null;
-		for (String fieldName : fieldNames) {
-			if (jsonData.has(fieldName) && jsonData.get(fieldName) != null && !jsonData.get(fieldName).isJsonNull())
-				return jsonData.get(fieldName).getAsString();
-		}
-		return null;
-	}
-
-	private String getStatusFromRequest(JsonObject requestData) {
-		String status = getStringFromJson(requestData, "status", "newStatus", "toStatus", Rc.STATUS);
-		if (status == null && requestData.has("formData") && requestData.get("formData").isJsonObject())
-			status = getStringFromJson(requestData.getAsJsonObject("formData"), "status", "newStatus", "toStatus",
-					Rc.STATUS);
-		return status;
-	}
-
-	private static Long getSelectedObjectId(JsonObject row, String objectType) {
-		if (row == null)
-			return null;
-		String objectIdKey = objectType + "." + Rc.OBJECT_ID;
-		if (row.has(objectIdKey) && !row.get(objectIdKey).isJsonNull())
-			return row.get(objectIdKey).getAsLong();
-		if (row.has(Rc.OBJECT_ID) && !row.get(Rc.OBJECT_ID).isJsonNull())
-			return row.get(Rc.OBJECT_ID).getAsLong();
-		if (row.has("objectId") && !row.get("objectId").isJsonNull())
-			return row.get("objectId").getAsLong();
-		return null;
-	}
-
-	private static void setAutoCommit(List<SvCore> svCoreList, Boolean autoCommit) throws SvException {
-		for (SvCore core : svCoreList) {
-			core.setAutoCommit(autoCommit);
-			core.dbSetAutoCommit(autoCommit);
-		}
-	}
-
-	private static final class MassActionTransaction implements AutoCloseable {
-		private final SvWriter svw;
-		private final SvWorkflow sww;
-		private final String operation;
-		private boolean committed;
-
-		private MassActionTransaction(SvWriter svw, SvWorkflow sww, String operation) {
-			this.svw = svw;
-			this.sww = sww;
-			this.operation = operation;
-		}
-
-		private void commit() throws SvException {
-			svw.dbCommit();
-			committed = true;
-		}
-
-		@Override
-		public void close() {
-			if (committed)
-				return;
-			try {
-				svw.dbRollback();
-			} catch (SvException e) {
-				log4j.error("Failed to roll back writer transaction for mass action: " + operation, e);
-			}
-			try {
-				sww.dbRollback();
-			} catch (SvException e) {
-				log4j.error("Failed to roll back workflow transaction for mass action: " + operation, e);
-			}
-		}
-	}
-
-	private static String buildAllOrNothingError(List<String> errorMsgHolder) {
-		return String.join("\n\n", errorMsgHolder) + "\n\nNo changes were saved.";
 	}
 
 	@Path("/deleteLinkObject/{session_id}")
@@ -9380,54 +9118,6 @@ public class WsReactElements {
 		return Response.status(200).entity(jrh.getAll().toString()).build();
 	}
 
-	/**
-	 * Resolves a derived field value by finding the codelist row(s) whose
-	 * CODE_VALUE is {codeValue}_{suffix} within the given codelist, and
-	 * interpreting the trailing suffix as a boolean (1/0).
-	 *
-	 * @param sessionId     String token for connecting to Database
-	 * @param codelistName  String name of the codelist to search
-	 *                      (PARENT_CODE_VALUE)
-	 * @param codeValue     String prefix value
-	 * @param attributeName String name of the target field
-	 * @return { "data": { "value": true|false|null } }
-	 */
-	@Path("/getDependentFieldValue/sid/{sessionId}/codelist-name/{codelistName}/parent-code-value/{parentCodeValue}/attribute/{attributeName}")
-	@GET
-	@Produces("text/html;charset=utf-8")
-	public Response getDependentFieldValue(@PathParam("sessionId") String sessionId,
-			@PathParam("codelistName") String codelistName, @PathParam("parentCodeValue") String parentCodeValue,
-			@PathParam("attributeName") String attributeName) {
-		JsonObject result = new JsonObject();
-		ResponseHandler jrh = new ResponseHandler();
-		try (SvReader svr = new SvReader(sessionId)) {
-			DbSearchExpression srchExpr = new DbSearchExpression();
-			DbSearchCriterion filterByCodeValue = new DbSearchCriterion("CODE_VALUE", DbCompareOperand.LIKE,
-					parentCodeValue + "%");
-			DbSearchCriterion filterByParentId = new DbSearchCriterion("PARENT_CODE_VALUE", DbCompareOperand.EQUAL,
-					codelistName);
-			srchExpr.addDbSearchItem(filterByCodeValue).addDbSearchItem(filterByParentId);
-			DbDataArray searchResult = svr.getObjects(srchExpr, svCONST.OBJECT_TYPE_CODE, null, 0, 0);
-
-			JsonObject data = new JsonObject();
-			if (searchResult != null && !searchResult.getItems().isEmpty()) {
-				DbDataObject item = searchResult.getItems().get(0);
-				String fullCode = item.getAsString("CODE_VALUE");
-				String suffix = fullCode.substring(fullCode.lastIndexOf('_') + 1);
-				data.addProperty("value", "1".equals(suffix));
-			} else {
-				data.add("value", JsonNull.INSTANCE);
-			}
-			result = data;
-
-			jrh.create(MessageType.SUCCESS, I18n.getText(getLocaleId(svr), "success.dependancy.value"),
-					I18n.getText(getLocaleId(svr), "success.dependancy.value"), result);
-		} catch (Exception e) {
-			return PerunUtil.handleException(e, "Error in dependant field value");
-		}
-		return Response.status(200).entity(jrh.getAll().toString()).build();
-	}
-
 	@Path("/uploadAvatar/sid/{sessionId}")
 	@POST
 	@Consumes(MediaType.MULTIPART_FORM_DATA)
@@ -9532,130 +9222,4 @@ public class WsReactElements {
 			return PerunUtil.handleException(e, "Error getting Linked Objects");
 		}
 	}
-
-	/*
-	 * getLinkedTableNamesByUserObjectType - returns jsonArray tableName list for
-	 * existing POA link_type
-	 * 
-	 * @return Json Array of objects of type table_name, children of object with ID
-	 * parentId
-	 */
-	@Path("/getLinkedTableNamesByUserObjectType/{sessionId}/{userObjectType}")
-	@GET
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response getLinkedTableNamesByUserObjectType(@PathParam("sessionId") String sessionId,
-			@PathParam("userObjectType") Long userObjectType, @Context HttpServletRequest httpRequest) {
-		JsonArray jArr = new JsonArray();
-		try (SvReader svr = new SvReader(sessionId)) {
-
-			DbSearchCriterion criterionTypePOA = new DbSearchCriterion("LINK_TYPE", DbCompareOperand.EQUAL, Sv.POA);
-			DbSearchCriterion criterionUser = new DbSearchCriterion("LINK_OBJ_TYPE_1", DbCompareOperand.EQUAL,
-					userObjectType);
-			DbSearchExpression dbSearchExpression = new DbSearchExpression();
-			dbSearchExpression.addDbSearchItem(criterionTypePOA).addDbSearchItem(criterionUser);
-			DbDataArray linkTypes = svr.getObjects(dbSearchExpression, svCONST.OBJECT_TYPE_LINK_TYPE, null, null, null);
-
-			for (DbDataObject linkType : linkTypes.getItems()) {
-				DbDataObject table = SvCore.getDbt(linkType.getAsLong("LINK_OBJ_TYPE_2"));
-				if (table != null) {
-					JsonObject object = new JsonObject();
-					object.addProperty("label", I18n.getText(getLocaleId(svr), table.getAsString(Sv.LABEL_CODE)));
-					object.addProperty("table_name", table.getAsString(Sv.TABLE_NAME));
-					jArr.add(object);
-				}
-			}
-			return Response.status(200).entity(jArr.toString()).build();
-		} catch (Exception e) {
-			return PerunUtil.handleException(e, "Error getting Linked TableNames");
-		}
-	}
-
-	@Path("/getObjectsByCriteria/{sessionId}/{tableName}")
-	@POST
-	@Consumes(MediaType.APPLICATION_FORM_URLENCODED)
-	@Produces(MediaType.APPLICATION_JSON)
-	public Response getObjectsByCriteria(@PathParam("sessionId") String sessionId,
-			@PathParam("tableName") String tableName, MultivaluedMap<String, String> formVals,
-			@Context HttpServletRequest httpRequest) {
-		ResponseHandler jrh = new ResponseHandler();
-		try (SvReader svr = new SvReader(sessionId)) {
-			JsonArray result = new JsonArray();
-			DbDataArray filteredArray = null;
-
-			filteredArray = getFilteredRecords(formVals, tableName, svr);
-
-			String[] tablesUsedArray = new String[1];
-			Boolean[] tableShowArray = new Boolean[1];
-			int tablesusedCount = 1;
-			tablesUsedArray[0] = tableName;
-			tableShowArray[0] = true;
-			result = prapareTableQueryData(filteredArray, tablesUsedArray, tableShowArray, tablesusedCount, true, svr,
-					true, null);
-
-			jrh.create(MessageType.SUCCESS, I18n.getText("data.read"), I18n.getText("data.read"),
-					new Gson().fromJson(result, JsonArray.class));
-		} catch (SvException e) {
-			log4j.error(e.getFormattedMessage(), e);
-			return PerunUtil.handleException(e, "Error getting object by criteria");
-		}
-
-		return Response.status(200).entity(jrh.getAll().toString()).build();
-	}
-
-	public static Boolean addSearchCriterion(MultivaluedMap<String, String> formVals, String fieldName,
-			String tableName, DbCompareOperand operand, DbSearchExpression dbse, Boolean includePercent)
-			throws SvException {
-		DbDataObject field = SvCore.getFieldByName(tableName, fieldName);
-		String value = formVals.getFirst(fieldName);
-		if (field != null && value != null && !value.trim().equals("null")) {
-			if (operand == null)
-				operand = DbCompareOperand.ILIKE;
-			if (includePercent == null)
-				includePercent = true;
-			if (field.getVal("CODE_LIST_ID") != null) {
-				operand = DbCompareOperand.EQUAL;
-				includePercent = false;
-			}
-			if (operand == DbCompareOperand.ILIKE && "NUMERIC".equals(field.getVal("FIELD_TYPE").toString()))
-				fieldName = fieldName + "::text";
-			if (includePercent && operand == DbCompareOperand.ILIKE)
-				value = "%" + value + "%";
-			DbSearchCriterion dbc = new DbSearchCriterion(fieldName, operand, value);
-			dbse.addDbSearchItem(dbc);
-			return true;
-		}
-		return false;
-	}
-
-	public static DbDataArray getFilteredRecords(MultivaluedMap<String, String> formVals, String tableName,
-			SvReader svr) throws SvException {
-		DbDataArray result = new DbDataArray();
-		DbSearchExpression dbse = new DbSearchExpression();
-		Boolean hasCrit = false;
-
-		for (String field : formVals.keySet()) {
-			if ("ROW_LIMIT".equals(field))
-				continue;
-			hasCrit = addSearchCriterion(formVals, field, tableName, null, dbse, true) || hasCrit;
-		}
-		if (hasCrit) {
-			Integer rowLimit = null;
-			Integer offset = null;
-			try {
-				if (formVals.getFirst("ROW_LIMIT") != null)
-					rowLimit = Integer.valueOf(formVals.getFirst("ROW_LIMIT"));
-			} catch (NumberFormatException e) {
-			}
-			if (rowLimit == null)
-				rowLimit = 0;
-
-			DbQueryObject query = new DbQueryObject(SvReader.getDbtByName(tableName), dbse, null, null);
-			ArrayList<String> orderBy = new ArrayList<String>();
-			orderBy.add("PKID" + " " + "DESC");
-			query.setOrderByFields(orderBy);
-			result = svr.getObjects(query, rowLimit, offset);
-		}
-		return result;
-	}
-
 }
