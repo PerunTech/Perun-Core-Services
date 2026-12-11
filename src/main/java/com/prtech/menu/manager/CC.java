@@ -30,11 +30,6 @@ public class CC {
 	public static final String CDL_ITEM_NAME = "CDL_ITEM_NAME";
 	public static final String PLACEHOLDER_NAME = "PLACEHOLDER_NAME";
 	public static final String SOURCE_FIELD = "SOURCE_FIELD";
-	
-	public static final String IS_NULL = "IS_NULL";
-	public static final String NOT_NULL = "NOT_NULL";
-	public static final String ZERO = "0";
-	public static final String NEGATION_PREFIX = "!";
 
 	public static final String PARENT_NAME = "PARENT_NAME";
 	public static final String IMPORT_MENU = "IMPORT_MENU";
@@ -45,7 +40,6 @@ public class CC {
 	public static final String EMPTY_STRING = "";
 	public static final String PM = "PM";
 	public static final String DATA = "data";
-	public static final String SECTIONS = "sections";
 	public static final String LABEL = "label";
 	public static final String INSERT = "insert";
 	public static final String OBJECT_TYPE_VISIBILITY = "objectTypeVisibility";
@@ -57,5 +51,4 @@ public class CC {
 	public static final String COND_OPERATOR = "COND_OPERATOR";
 	public static final String COND_VALUE = "COND_VALUE";
 	public static final String IS_DEFAULT = "IS_DEFAULT";
-	public static final String DISPLAY_WHEN = "DISPLAY_WHEN";
 }
