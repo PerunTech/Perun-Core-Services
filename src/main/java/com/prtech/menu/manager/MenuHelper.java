@@ -1,7 +1,7 @@
 package com.prtech.menu.manager;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,9 +37,19 @@ import com.prtech.svarog_common.DbDataArray;
 import com.prtech.svarog_common.DbDataObject;
 import com.prtech.svarog_common.DbSearchCriterion;
 import com.prtech.svarog_common.DbSearchCriterion.DbCompareOperand;
+import com.prtech.svarog_common.DbSearchExpression;
 
 final class MenuHelper {
 	private static final Logger log4j = LogManager.getLogger(MenuHelper.class);
+	private static final Gson GSON = new Gson();
+	private static final Pattern REPO_ID_PATTERN = Pattern.compile("%REPO_ID_(\\w+)%");
+	private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\%(\\w+)\\%");
+	private static final String[] LOCALIZED_PROPERTIES = { CC.LABEL, "promptTitle", "promptMessage", "title",
+			"description" };
+	private static final Set<String> CONFIG_KEYS_TO_SKIP = Set.of(CC.TABLE_NAME, CC.INSERT, CC.IMPORT_MENU);
+	private static final Set<String> CACHE_CONFIG_KEYS_TO_SKIP = Set.of(CC.TABLE_NAME, CC.INSERT, CC.IMPORT_MENU,
+			CC.OBJECT_TYPE_VISIBILITY);
+	private static final String MENU_COMPONENT = "menu-component";
 
 	private MenuHelper() {
 	}
@@ -53,8 +63,9 @@ final class MenuHelper {
 	 * @param visited Set of visited menu object IDs to prevent loop
 	 * @return Merged JsonObject with buttonArray
 	 */
-	static JsonObject buildFullHierarchy(DbDataObject menuDbo, SvReader svr, Set<Long> visited) throws Exception {
-		return buildFullHierarchy(menuDbo, svr, visited, null);
+	static JsonObject buildFullHierarchy(DbDataObject menuDbo, DbDataObject dboUser, SvReader svr, Set<Long> visited)
+			throws Exception {
+		return buildFullHierarchy(menuDbo, dboUser, svr, visited, null);
 	}
 
 	/**
@@ -67,20 +78,19 @@ final class MenuHelper {
 	 * @param objectData Object descriptor
 	 * @return Merged JsonObject with buttonArray
 	 */
-	static JsonObject buildFullHierarchy(DbDataObject menuDbo, SvReader svr, Set<Long> visited, JsonObject objectData)
-			throws Exception {
+	static JsonObject buildFullHierarchy(DbDataObject menuDbo, DbDataObject dboUser, SvReader svr, Set<Long> visited,
+			JsonObject objectData) throws Exception {
 		JsonArray mergedButtons = new JsonArray();
-		buildRecursiveWithSvCache(menuDbo, svr, visited, mergedButtons, null, objectData);
+		buildRecursiveWithSvCache(menuDbo, dboUser, svr, visited, mergedButtons, null, objectData);
 		JsonObject result = new JsonObject();
 
 		String year = String.valueOf(new DateTime().year().get());
 		String mergedButtonsStr = mergedButtons.toString();
-		mergedButtonsStr = mergedButtonsStr.replaceAll("%TOKEN%", svr.getSessionId());
-		mergedButtonsStr = mergedButtonsStr.replaceAll("\"true\"", "true");
-		mergedButtonsStr = mergedButtonsStr.replaceAll("\"false\"", "false");
-		mergedButtonsStr = mergedButtonsStr.replaceAll("%CURRENT_YEAR%", year);
-		Pattern pattern = Pattern.compile("%REPO_ID_(\\w+)%");
-		Matcher matcher = pattern.matcher(mergedButtonsStr);
+		mergedButtonsStr = mergedButtonsStr.replace("%TOKEN%", svr.getSessionId());
+		mergedButtonsStr = mergedButtonsStr.replace("\"true\"", "true");
+		mergedButtonsStr = mergedButtonsStr.replace("\"false\"", "false");
+		mergedButtonsStr = mergedButtonsStr.replace("%CURRENT_YEAR%", year);
+		Matcher matcher = REPO_ID_PATTERN.matcher(mergedButtonsStr);
 
 		while (matcher.find()) {
 			String tableName = matcher.group(1).toUpperCase();
@@ -89,7 +99,7 @@ final class MenuHelper {
 			mergedButtonsStr = mergedButtonsStr.replace(placeholder, replacement);
 		}
 
-		JsonArray buttonArray = new Gson().fromJson(mergedButtonsStr, JsonArray.class);
+		JsonArray buttonArray = GSON.fromJson(mergedButtonsStr, JsonArray.class);
 		result.add("buttonArray", buttonArray);
 		return result;
 	}
@@ -99,17 +109,24 @@ final class MenuHelper {
 		if (menuDbo == null || !visited.add(menuDbo.getObjectId()))
 			return;
 
-		String menuConfStr = (String) menuDbo.getVal(CC.MENU_CONF);
-		if (menuConfStr == null)
-			return;
+		boolean removeFromVisited = MENU_COMPONENT.equals(menuDbo.getVal(CC.MENU_TYPE));
+		try {
+			String menuConfStr = (String) menuDbo.getVal(CC.MENU_CONF);
+			if (menuConfStr == null)
+				return;
 
-		JsonObject confJson = JsonParser.parseString(menuConfStr).getAsJsonObject();
-		if (!confJson.has("buttonArray"))
-			return;
+			JsonObject confJson = JsonParser.parseString(menuConfStr).getAsJsonObject();
+			if (!confJson.has("buttonArray"))
+				return;
 
-		JsonArray btns = confJson.getAsJsonArray("buttonArray");
-		for (JsonElement btn : btns) {
-			processMenuItem(btn, svr, visited, mergedButtons, configData);
+			JsonArray btns = confJson.getAsJsonArray("buttonArray");
+			for (JsonElement btn : btns) {
+				processMenuItem(btn, svr, visited, mergedButtons, configData);
+			}
+		} finally {
+			if (removeFromVisited) {
+				visited.remove(menuDbo.getObjectId());
+			}
 		}
 	}
 
@@ -142,7 +159,8 @@ final class MenuHelper {
 		if (obj.has(CC.DATA) && obj.get(CC.DATA).isJsonArray()) {
 			JsonArray dataArray = new JsonArray();
 			for (JsonElement dataElem : obj.getAsJsonArray(CC.DATA)) {
-				processMenuItem(dataElem, svr, visited, dataArray, dataElem.getAsJsonObject());
+				processMenuItem(dataElem, svr, visited, dataArray,
+						dataElem.isJsonObject() ? dataElem.getAsJsonObject() : configData);
 			}
 			obj.add(CC.DATA, dataArray);
 		}
@@ -160,31 +178,33 @@ final class MenuHelper {
 
 			if (menuStr.contains("%CHILD_ID_OF%")) {
 				String recordIdStr = "0";
-				DbDataArray recordArray = svr.getObjectsByParentId(0l, dboTable.getObjectId(), null);
-				if (null != recordArray && !recordArray.isEmpty()) {
-					recordIdStr = recordArray.get(0).getObjectId().toString();
+				if (dboTable != null) {
+					DbDataArray recordArray = svr.getObjectsByParentId(0l, dboTable.getObjectId(), null);
+					if (null != recordArray && !recordArray.isEmpty()) {
+						recordIdStr = recordArray.get(0).getObjectId().toString();
+					}
 				}
-				menuStr = menuStr.replaceAll("%CHILD_ID_OF%", recordIdStr);
+				menuStr = menuStr.replace("%CHILD_ID_OF%", recordIdStr);
 			}
 
 			if (dboTable != null) {
-				menuStr = menuStr.replaceAll("%TABLE_NAME%", dboTable.getVal("TABLE_NAME").toString());
-				menuStr = menuStr.replaceAll("%TABLE_NAME_LABEL_CODE%", dboTable.getVal("LABEL_CODE").toString());
-				menuStr = menuStr.replaceAll("%TABLE_NAME_OBJECT_ID%", dboTable.getObjectId().toString());
+				menuStr = menuStr.replace("%TABLE_NAME%", dboTable.getVal("TABLE_NAME").toString());
+				menuStr = menuStr.replace("%TABLE_NAME_LABEL_CODE%", dboTable.getVal("LABEL_CODE").toString());
+				menuStr = menuStr.replace("%TABLE_NAME_OBJECT_ID%", dboTable.getObjectId().toString());
 			}
 
 			for (String key : configData.keySet()) {
-				if (Arrays.asList(CC.TABLE_NAME, CC.INSERT, CC.IMPORT_MENU).contains(key)) {
+				if (CONFIG_KEYS_TO_SKIP.contains(key)) {
 					continue;
 				}
 
 				if (!configData.get(key).isJsonNull()) {
 					String toReplace = "%" + key + "%";
-					menuStr = menuStr.replaceAll(toReplace, configData.get(key).getAsString());
+					menuStr = menuStr.replace(toReplace, configData.get(key).getAsString());
 				}
 			}
 
-			obj = new Gson().fromJson(menuStr, JsonObject.class);
+			obj = GSON.fromJson(menuStr, JsonObject.class);
 			cleanMenuItem(obj);
 		}
 
@@ -197,28 +217,40 @@ final class MenuHelper {
 		mergedButtons.add(obj.deepCopy());
 	}
 
-	static void buildRecursiveWithSvCache(DbDataObject menuDbo, SvReader svr, Set<Long> visited,
+	static void buildRecursiveWithSvCache(DbDataObject menuDbo, DbDataObject dboUser, SvReader svr, Set<Long> visited,
 			JsonArray mergedButtons, JsonObject configData, JsonObject objectData) throws Exception {
-		if (menuDbo == null)
+		if (menuDbo == null || !visited.add(menuDbo.getObjectId()))
 			return;
 
-		visited.add(menuDbo.getObjectId());
-		String menuConfStr = (String) menuDbo.getVal(CC.MENU_CONF);
-		if (menuConfStr == null)
-			return;
+		boolean removeFromVisited = MENU_COMPONENT.equals(menuDbo.getVal(CC.MENU_TYPE));
+		try {
+			String customAclPermission = menuDbo.getAsString(CC.SVAROG_ACL_LBL);
+			if (customAclPermission != null && !customAclPermission.equals(CC.EMPTY_STRING)) {
+				if (!checkUserHasCustomAclPermission(menuDbo, List.of(customAclPermission), dboUser, svr))
+					return;
+			}
 
-		JsonObject confJson = JsonParser.parseString(menuConfStr).getAsJsonObject();
-		if (!confJson.has("buttonArray"))
-			return;
+			String menuConfStr = (String) menuDbo.getVal(CC.MENU_CONF);
+			if (menuConfStr == null)
+				return;
 
-		JsonArray btns = confJson.getAsJsonArray("buttonArray");
-		for (JsonElement btn : btns) {
-			processMenuItemWithSvCache(btn, svr, visited, mergedButtons, configData, objectData);
+			JsonObject confJson = JsonParser.parseString(menuConfStr).getAsJsonObject();
+			if (!confJson.has("buttonArray"))
+				return;
+
+			JsonArray btns = confJson.getAsJsonArray("buttonArray");
+			for (JsonElement btn : btns) {
+				processMenuItemWithSvCache(btn, dboUser, svr, visited, mergedButtons, configData, objectData);
+			}
+		} finally {
+			if (removeFromVisited) {
+				visited.remove(menuDbo.getObjectId());
+			}
 		}
 	}
 
-	private static void processMenuItemWithSvCache(JsonElement item, SvReader svr, Set<Long> visited,
-			JsonArray mergedButtons, JsonObject configData, JsonObject objectData) throws Exception {
+	private static void processMenuItemWithSvCache(JsonElement item, DbDataObject dboUser, SvReader svr,
+			Set<Long> visited, JsonArray mergedButtons, JsonObject configData, JsonObject objectData) throws Exception {
 		if (!item.isJsonObject())
 			return;
 
@@ -238,12 +270,25 @@ final class MenuHelper {
 			obj.remove(CC.OBJECT_TYPE_VISIBILITY);
 		}
 
+		if (objectData != null && obj.has(CC.DISPLAY_WHEN)) {
+			Long objectId = getObjectIdFromDescriptor(objectData);
+			String objectType = getObjectTypeFromDescriptor(objectData, svr);
+			JsonArray displayConds = obj.getAsJsonArray(CC.DISPLAY_WHEN);
+			if (areDisplayCondsValid(displayConds)) {
+				DbSearchExpression dbse = getSearchExpressionForConditionalRender(displayConds, objectId);
+				DbDataArray results = svr.getObjects(dbse, SvReader.getTypeIdByName(objectType), null, null, null);
+				if (results == null || results.isEmpty()) {
+					return;
+				}
+			}
+		}
+
 		if (obj.has(CC.IMPORT_MENU)) {
 			String importCode = obj.get(CC.IMPORT_MENU).getAsString();
 			DbDataObject importedMenu = findObjectUsingSvCache(CC.MENU_CODE, importCode, CC.PERUN_MENU, CC.PM, svr);
 
 			if (importedMenu != null) {
-				buildRecursiveWithSvCache(importedMenu, svr, visited, mergedButtons, obj, objectData);
+				buildRecursiveWithSvCache(importedMenu, dboUser, svr, visited, mergedButtons, obj, objectData);
 			} else {
 				log4j.warn("IMPORT_MENU: Menu code not found: " + importCode);
 			}
@@ -253,7 +298,8 @@ final class MenuHelper {
 		if (obj.has(CC.DATA) && obj.get(CC.DATA).isJsonArray()) {
 			JsonArray dataArray = new JsonArray();
 			for (JsonElement dataElem : obj.getAsJsonArray(CC.DATA)) {
-				processMenuItemWithSvCache(dataElem, svr, visited, dataArray, dataElem.getAsJsonObject(), objectData);
+				processMenuItemWithSvCache(dataElem, dboUser, svr, visited, dataArray,
+						dataElem.isJsonObject() ? dataElem.getAsJsonObject() : configData, objectData);
 			}
 			obj.add(CC.DATA, dataArray);
 		}
@@ -271,44 +317,89 @@ final class MenuHelper {
 
 			if (menuStr.contains("%CHILD_ID_OF%")) {
 				String recordIdStr = "0";
-				DbDataArray recordArray = svr.getObjectsByParentId(0l, dboTable.getObjectId(), null);
-				if (null != recordArray && !recordArray.isEmpty()) {
-					recordIdStr = recordArray.get(0).getObjectId().toString();
+				if (dboTable != null) {
+					DbDataArray recordArray = svr.getObjectsByParentId(0l, dboTable.getObjectId(), null);
+					if (null != recordArray && !recordArray.isEmpty()) {
+						recordIdStr = recordArray.get(0).getObjectId().toString();
+					}
 				}
-				menuStr = menuStr.replaceAll("%CHILD_ID_OF%", recordIdStr);
+				menuStr = menuStr.replace("%CHILD_ID_OF%", recordIdStr);
 			}
 
 			if (dboTable != null) {
-				menuStr = menuStr.replaceAll("%TABLE_NAME%", dboTable.getVal("TABLE_NAME").toString());
-				menuStr = menuStr.replaceAll("%TABLE_NAME_LABEL_CODE%", dboTable.getVal("LABEL_CODE").toString());
-				menuStr = menuStr.replaceAll("%TABLE_NAME_OBJECT_ID%", dboTable.getObjectId().toString());
+				menuStr = menuStr.replace("%TABLE_NAME%", dboTable.getVal("TABLE_NAME").toString());
+				menuStr = menuStr.replace("%TABLE_NAME_LABEL_CODE%", dboTable.getVal("LABEL_CODE").toString());
+				menuStr = menuStr.replace("%TABLE_NAME_OBJECT_ID%", dboTable.getObjectId().toString());
 			}
 
 			for (String key : configData.keySet()) {
-				if (Arrays.asList(CC.TABLE_NAME, CC.INSERT, CC.IMPORT_MENU, CC.OBJECT_TYPE_VISIBILITY).contains(key)) {
+				if (CACHE_CONFIG_KEYS_TO_SKIP.contains(key)) {
 					continue;
 				}
 
 				if (!configData.get(key).isJsonNull() && configData.get(key).isJsonPrimitive()) {
 					String toReplace = "%" + key + "%";
-					menuStr = menuStr.replaceAll(toReplace, configData.get(key).getAsString());
+					menuStr = menuStr.replace(toReplace, configData.get(key).getAsString());
 				}
 			}
 
-			obj = new Gson().fromJson(menuStr, JsonObject.class);
+			obj = GSON.fromJson(menuStr, JsonObject.class);
 			cleanMenuItem(obj);
 		}
 
-		String[] labelProperties = { CC.LABEL, "promptTitle", "promptMessage" };
-		for (String property : labelProperties) {
+		for (String property : LOCALIZED_PROPERTIES) {
 			decodeProperty(obj, property, localeId);
 		}
 
 		if (obj.has("objectConfiguration")) {
 			JsonObject objConfig = obj.getAsJsonObject("objectConfiguration");
+			if (objConfig.has(CC.SECTIONS) && objConfig.get(CC.SECTIONS).isJsonArray()) {
+				JsonArray sectionsArray = new JsonArray();
+				for (JsonElement sectionElem : objConfig.getAsJsonArray(CC.SECTIONS)) {
+					processMenuItemWithSvCache(sectionElem, dboUser, svr, visited, sectionsArray,
+							sectionElem.isJsonObject() ? sectionElem.getAsJsonObject() : configData, objectData);
+				}
+				objConfig.add(CC.SECTIONS, sectionsArray);
+				if (objConfig.has("header") && objConfig.get("header").isJsonObject())
+					for (String property : LOCALIZED_PROPERTIES) {
+						decodeProperty(objConfig.get("header").getAsJsonObject(), property, localeId);
+					}
+			}
 			if (objConfig.has("additionalTopButtons") && objConfig.get("additionalTopButtons").isJsonArray()) {
 				JsonArray additionalTopButtons = new JsonArray();
 				for (JsonElement btnElem : objConfig.getAsJsonArray("additionalTopButtons")) {
+					if (btnElem.isJsonObject() && btnElem.getAsJsonObject().has(CC.SVAROG_ACL_LBL)) {
+						String customAclPermission = btnElem.getAsJsonObject().get(CC.SVAROG_ACL_LBL).getAsString();
+						if (!svr.hasPermission(customAclPermission))
+							continue;
+					}
+					if (objectData != null && btnElem.isJsonObject()
+							&& btnElem.getAsJsonObject().has(CC.OBJECT_TYPE_VISIBILITY)) {
+						String objectStatus = getObjectStatusFromDescriptor(objectData);
+						String objectType = getObjectTypeFromDescriptor(objectData, svr);
+						JsonObject objectTypeVisibility = btnElem.getAsJsonObject()
+								.getAsJsonObject(CC.OBJECT_TYPE_VISIBILITY);
+						if (objectTypeVisibility.has(objectType)) {
+							JsonArray statusList = objectTypeVisibility.getAsJsonArray(objectType);
+							if (!statusList.contains(new JsonPrimitive(objectStatus)))
+								continue;
+						}
+						btnElem.getAsJsonObject().remove(CC.OBJECT_TYPE_VISIBILITY);
+					}
+					if (objectData != null && btnElem.isJsonObject()
+							&& btnElem.getAsJsonObject().has(CC.DISPLAY_WHEN)) {
+						Long objectId = getObjectIdFromDescriptor(objectData);
+						String objectType = getObjectTypeFromDescriptor(objectData, svr);
+						JsonArray displayConds = btnElem.getAsJsonObject().getAsJsonArray(CC.DISPLAY_WHEN);
+						if (areDisplayCondsValid(displayConds)) {
+							DbSearchExpression dbse = getSearchExpressionForConditionalRender(displayConds, objectId);
+							DbDataArray results = svr.getObjects(dbse, SvReader.getTypeIdByName(objectType), null, null,
+									null);
+							if (results == null || results.isEmpty()) {
+								continue;
+							}
+						}
+					}
 					decodeLabelCode(btnElem, additionalTopButtons, localeId);
 				}
 				objConfig.add("additionalTopButtons", additionalTopButtons);
@@ -331,6 +422,13 @@ final class MenuHelper {
 			}
 		}
 
+		if (objectData != null && obj.has(CC.SVAROG_ACL_LBL)) {
+			String customAclPermission = obj.get(CC.SVAROG_ACL_LBL).getAsString();
+			if (!svr.hasPermission(customAclPermission))
+				return;
+			obj.remove(CC.SVAROG_ACL_LBL);
+		}
+
 		mergedButtons.add(obj.deepCopy());
 	}
 
@@ -341,8 +439,7 @@ final class MenuHelper {
 
 		JsonObject obj = btnElem.getAsJsonObject();
 
-		String[] labelProperties = { CC.LABEL, "promptTitle", "promptMessage" };
-		for (String property : labelProperties) {
+		for (String property : LOCALIZED_PROPERTIES) {
 			decodeProperty(obj, property, localeId);
 		}
 
@@ -368,7 +465,7 @@ final class MenuHelper {
 	private static String getObjectStatusFromDescriptor(JsonObject objectData) {
 		String status = "";
 		for (String key : objectData.keySet()) {
-			String fieldName = key.replaceFirst("\\w+\\.", CC.EMPTY_STRING);
+			String fieldName = normalizeFieldName(key);
 			if (fieldName.equals(CC.STATUS)) {
 				status = objectData.get(key).getAsString();
 			}
@@ -379,9 +476,9 @@ final class MenuHelper {
 	private static String getObjectTypeFromDescriptor(JsonObject objectData, SvReader svr) throws SvException {
 		String objectType = "0";
 		for (String key : objectData.keySet()) {
-			String fieldName = key.replaceFirst("\\w+\\.", CC.EMPTY_STRING);
+			String fieldName = normalizeFieldName(key);
 			if (fieldName.equals(CC.OBJECT_TYPE)) {
-				objectType = objectData.get(key).toString();
+				objectType = objectData.get(key).getAsString();
 			}
 		}
 
@@ -391,6 +488,139 @@ final class MenuHelper {
 		}
 
 		return objectType;
+	}
+
+	private static Long getObjectIdFromDescriptor(JsonObject objectData) {
+		Long objectId = 0L;
+		for (String key : objectData.keySet()) {
+			String fieldName = normalizeFieldName(key);
+			if (fieldName.equals(CC.OBJECT_ID)) {
+				objectId = objectData.get(key).getAsLong();
+			}
+		}
+		return objectId;
+	}
+
+	private static Boolean areDisplayCondsValid(JsonArray displayWhen) {
+		if (displayWhen == null || displayWhen.size() != 3) {
+			return false;
+		}
+
+		for (JsonElement el : displayWhen) {
+			if (!el.isJsonArray()) {
+				return false;
+			}
+		}
+
+		int fieldsSize = displayWhen.get(0).getAsJsonArray().size();
+		int valuesSize = displayWhen.get(1).getAsJsonArray().size();
+		int opsSize = displayWhen.get(2).getAsJsonArray().size();
+
+		return fieldsSize == valuesSize && opsSize == fieldsSize - 1;
+	}
+
+	private static boolean isNegated(String rawField) {
+		return rawField.trim().startsWith(CC.NEGATION_PREFIX);
+	}
+
+	private static String stripNegation(String rawField) {
+		String f = rawField.trim();
+		return f.startsWith(CC.NEGATION_PREFIX) ? f.substring(CC.NEGATION_PREFIX.length()).trim() : f;
+	}
+
+	private static DbSearchCriterion buildCriterion(String rawField, JsonElement value) throws SvException {
+		String field = stripNegation(rawField);
+		if (field.isEmpty()) {
+			throw new IllegalArgumentException("Invalid field name in DISPLAY_WHEN: '" + rawField + "'");
+		}
+
+		DbSearchCriterion crit = buildBaseCriterion(field, value);
+		if (isNegated(rawField)) {
+			crit.setNotPrefix(!crit.getNotPrefix());
+		}
+		return crit;
+	}
+
+	private static DbSearchCriterion buildBaseCriterion(String field, JsonElement value) throws SvException {
+		if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+			String s = value.getAsString();
+			if ("IS_NULL".equalsIgnoreCase(s)) {
+				return new DbSearchCriterion(field, DbCompareOperand.ISNULL);
+			}
+			if ("NOT_NULL".equalsIgnoreCase(s)) {
+				DbSearchCriterion crit = new DbSearchCriterion(field, DbCompareOperand.ISNULL);
+				crit.setNotPrefix(true);
+				return crit;
+			}
+		}
+		Object valueToJavaType = toJavaValue(value);
+//		    TODO: IMPLEMENT IN CASE WHEN IN_LIST GETS ADDED IN A NEW SVAROG VERSION
+//		    if (value != null && value.isJsonArray()) {
+//		        ArrayList<Object> list = new ArrayList<>();
+//		        for (JsonElement item : value.getAsJsonArray()) {
+//		            list.add(toJavaValue(item));
+//		        }
+//		        DbSearchCriterion crit = new DbSearchCriterion(field, DbCompareOperand.IN_LIST);
+//		        crit.setInList(list);
+//		        return crit;
+//		    }
+		return new DbSearchCriterion(field, DbCompareOperand.EQUAL, valueToJavaType);
+	}
+
+	static DbSearchExpression getSearchExpressionForConditionalRender(JsonArray displayWhen, Long objectId)
+			throws SvException {
+		JsonArray fields = displayWhen.get(0).getAsJsonArray();
+		JsonArray values = displayWhen.get(1).getAsJsonArray();
+		JsonArray ops = displayWhen.get(2).getAsJsonArray();
+
+		DbSearchExpression dbse = new DbSearchExpression();
+		DbSearchCriterion crit = buildCriterion(fields.get(0).getAsString(), values.get(0));
+		dbse.addDbSearchItem(crit);
+
+		for (int i = 1; i < fields.size(); i++) {
+			crit.setNextCritOperand(ops.get(i - 1).getAsString().toUpperCase());
+			crit = buildCriterion(fields.get(i).getAsString(), values.get(i));
+			dbse.addDbSearchItem(crit);
+		}
+		// Keep every OR branch scoped to the current object.
+		return new DbSearchExpression().addDbSearchItem(dbse)
+				.addDbSearchItem(new DbSearchCriterion(CC.OBJECT_ID, DbCompareOperand.EQUAL, objectId));
+	}
+
+	private static Object toJavaValue(JsonElement el) {
+		if (el == null || el.isJsonNull()) {
+			return null;
+		}
+		if (el.isJsonArray()) {
+			// e.g. for an IN operator
+			List<Object> list = new ArrayList<>();
+			for (JsonElement item : el.getAsJsonArray()) {
+				list.add(toJavaValue(item));
+			}
+			return list;
+		}
+		if (el.isJsonObject()) {
+			throw new IllegalArgumentException("Nested objects are not supported as values: " + el);
+		}
+
+		JsonPrimitive p = el.getAsJsonPrimitive();
+		if (p.isBoolean()) {
+			return p.getAsBoolean();
+		}
+		if (p.isNumber()) {
+			BigDecimal bd = p.getAsBigDecimal();
+			try {
+				return bd.longValueExact(); // whole numbers become Long
+			} catch (ArithmeticException e) {
+				return bd.doubleValue(); // decimals become Double
+			}
+		}
+		return p.getAsString();
+	}
+
+	private static String normalizeFieldName(String key) {
+		int separatorIndex = key.indexOf('.');
+		return separatorIndex >= 0 ? key.substring(separatorIndex + 1) : key;
 	}
 
 	private static void cleanMenuItem(JsonObject item) {
@@ -493,14 +723,14 @@ final class MenuHelper {
 	static DbDataObject findObjectUsingSvCache(String columnName, String columnValue, String tableName,
 			String cacheAlias, SvReader svr) throws SvException {
 		DbDataArray dbArr = findObjectsUsingSvCache(columnName, columnValue, tableName, cacheAlias, svr);
-		if (!dbArr.isEmpty()) {
+		if (dbArr != null && !dbArr.isEmpty()) {
 			DbDataObject dbo = dbArr.getItemByIdx(columnValue);
 			if (dbo == null) {
 				dbArr.rebuildIndex(columnName, true);
 			}
 			return dbArr.getItemByIdx(columnValue);
-		} else
-			return null;
+		}
+		return null;
 	}
 
 	static DbDataObject findMenuByCode(String menuCode, SvReader svr) throws SvException {
@@ -610,7 +840,6 @@ final class MenuHelper {
 	 * @throws SvException
 	 */
 	static void deleteMenuHelper(String menuCode, SvReader svr) throws SvException, MenuError {
-		Gson gson = new Gson();
 		List<String> usedBy = new ArrayList<String>();
 		DbDataArray allMenuItems = svr.getObjectsByTypeId(SvReader.getTypeIdByName(CC.PERUN_MENU), null, 0, 0);
 
@@ -618,7 +847,7 @@ final class MenuHelper {
 			String menuConfStr = (String) dbo.getVal(CC.MENU_CONF);
 			if (menuConfStr == null)
 				continue;
-			JsonObject confJson = gson.fromJson(menuConfStr, JsonObject.class);
+			JsonObject confJson = GSON.fromJson(menuConfStr, JsonObject.class);
 			if (!confJson.has("buttonArray"))
 				continue;
 			JsonArray btns = confJson.getAsJsonArray("buttonArray");
@@ -660,6 +889,31 @@ final class MenuHelper {
 	}
 
 	/**
+	 * Check if the user has the appropriate svarog custom acl permission for the
+	 * given menu object.
+	 * 
+	 * @param menuDbo
+	 * @param accessType
+	 * @param dboUser
+	 * @param svr
+	 * @return
+	 * @throws SvException
+	 */
+	static boolean checkUserHasCustomAclPermission(DbDataObject menuDbo, List<String> customPerms, DbDataObject dboUser,
+			SvReader svr) throws SvException {
+		if (dboUser == null) {
+			dboUser = svr.getInstanceUser();
+		}
+		String aclLabelCode = menuDbo.getVal(CC.SVAROG_ACL_LBL) == null ? null
+				: menuDbo.getVal(CC.SVAROG_ACL_LBL).toString();
+		if (aclLabelCode == null) {
+			return true;
+		} else {
+			return new DbReader().canAccessCustom(aclLabelCode, customPerms, dboUser, svr);
+		}
+	}
+
+	/**
 	 * Helper method for creating and validating a PERUN_MENU object for saving.
 	 * 
 	 * @param requestData
@@ -685,7 +939,7 @@ final class MenuHelper {
 		}
 
 		if (menuDbo.getObjectId() > 0) {
-			if (!checkUserHasPermission(menuDbo, Arrays.asList("FULL", "WRITE"), svr)) {
+			if (!checkUserHasPermission(menuDbo, List.of("FULL", "WRITE"), svr)) {
 				throw new UserNotAuthorizedError("User does not have permission to edit this menu");
 			}
 		}
@@ -707,6 +961,9 @@ final class MenuHelper {
 			if (btn.isJsonObject() && btn.getAsJsonObject().has(CC.IMPORT_MENU)) {
 				String importCode = btn.getAsJsonObject().get(CC.IMPORT_MENU).getAsString();
 				DbDataObject importedMenu = findObjectUsingSvCache(CC.MENU_CODE, importCode, CC.PERUN_MENU, CC.PM, svr);
+				if (importedMenu == null) {
+					importedMenu = findMenuByCode(importCode, svr);
+				}
 				if (importedMenu == null) {
 					missingMenuCodes.add(importCode);
 				}
@@ -745,9 +1002,9 @@ final class MenuHelper {
 		JsonObject menuJson = menuDbo.toSimpleJson();
 
 		if (resolveImports) {
-			menuConf = buildFullHierarchy(menuDbo, svr, new HashSet<Long>());
+			menuConf = buildFullHierarchy(menuDbo, svr.getInstanceUser(), svr, new HashSet<Long>());
 		} else {
-			menuConf = new Gson().fromJson(menuDbo.getVal(CC.MENU_CONF).toString(), JsonObject.class);
+			menuConf = GSON.fromJson(menuDbo.getVal(CC.MENU_CONF).toString(), JsonObject.class);
 		}
 		menuJson.add(CC.MENU_CONF, menuConf);
 
@@ -797,11 +1054,13 @@ final class MenuHelper {
 		}
 
 		for (DbDataObject dbo : perunMenuConfArr.getItems()) {
-			if (dbo.getVal(CC.CDL_NAME) == null && dbo.getVal(CC.REF_TABLE_NAME) == null) {
+			if (dbo.getVal(CC.CDL_NAME) == null && dbo.getVal(CC.REF_TABLE_NAME) == null
+					&& dbo.getVal(CC.CDL_ITEM_NAME) == null) {
 				defaultMenuConfDbo = dbo;
 			}
 			if ((dbo.getVal(CC.CDL_NAME) != null && checkObjectByCdlItemName(requestData, dbo))
-					|| (dbo.getVal(CC.REF_TABLE_NAME) != null && checkObjectByRefField(requestData, dbo, svr))) {
+					|| (dbo.getVal(CC.REF_TABLE_NAME) != null && checkObjectByRefField(requestData, dbo, svr))
+					|| (dbo.getVal(CC.CDL_ITEM_NAME) != null && checkObjectByFieldValueNull(requestData, dbo, svr))) {
 				perunMenuConfDbo = dbo;
 				break;
 			}
@@ -826,8 +1085,9 @@ final class MenuHelper {
 		String fieldNamePerunMenuConf = dbo.getAsString(CC.FIELD_NAME);
 		String value = CC.EMPTY_STRING;
 		for (String key : requestData.keySet()) {
-			if (key.contains(fieldNamePerunMenuConf)) {
+			if (key.equalsIgnoreCase(fieldNamePerunMenuConf)) {
 				value = requestData.get(key).getAsString();
+				break;
 			}
 		}
 		return value;
@@ -835,9 +1095,15 @@ final class MenuHelper {
 
 	private static boolean checkObjectByCdlItemName(JsonObject requestData, DbDataObject dbo) {
 		String value = getValueFromRequestData(requestData, dbo);
-		if (!value.equals(CC.EMPTY_STRING) && dbo.getVal(CC.CDL_ITEM_NAME) != null
-				&& dbo.getVal(CC.CDL_ITEM_NAME).toString().equals(value)) {
-			return true;
+		if (value.equals(CC.EMPTY_STRING) || dbo.getVal(CC.CDL_ITEM_NAME) == null) {
+			return false;
+		}
+		String cdlItem = dbo.getVal(CC.CDL_ITEM_NAME).toString().trim();
+		String normalized = value.replace("[", "").replace("]", "").replace("\"", "");
+		for (String token : normalized.split("[;,]")) {
+			if (cdlItem.equals(token.trim())) {
+				return true;
+			}
 		}
 		return false;
 	}
@@ -845,17 +1111,56 @@ final class MenuHelper {
 	private static boolean checkObjectByRefField(JsonObject requestData, DbDataObject dbo, SvReader svr)
 			throws SvException {
 		String value = getValueFromRequestData(requestData, dbo);
-		String refTableName = dbo.getAsString(CC.REF_TABLE_NAME);
-		String refFieldName = dbo.getAsString(CC.REF_FIELD_NAME);
-
-		DbDataObject dboRef = svr.getObjectById(Long.valueOf(value), SvReader.getTypeIdByName(refTableName), null);
-
-		if (dboRef != null && dbo.getVal(CC.CDL_ITEM_NAME) != null && dbo.getVal(CC.CDL_ITEM_NAME) != null
-				&& dboRef.getVal(refFieldName) != null
-				&& dbo.getVal(CC.CDL_ITEM_NAME).equals(dboRef.getVal(refFieldName).toString())) {
-			return true;
+		String cdlItem = dbo.getAsString(CC.CDL_ITEM_NAME);
+		if (value.isBlank() || cdlItem == null) {
+			return false;
+		}
+		long refId;
+		try {
+			refId = Long.parseLong(value.trim());
+		} catch (NumberFormatException e) {
+			return false;
 		}
 
+		String refTableName = dbo.getAsString(CC.REF_TABLE_NAME);
+		String refFieldName = dbo.getAsString(CC.REF_FIELD_NAME);
+		DbDataObject dboRef = svr.getObjectById(refId, SvReader.getTypeIdByName(refTableName), null);
+		if (dboRef == null || dboRef.getVal(refFieldName) == null) {
+			return false;
+		}
+		return matchesCdlItem(dboRef.getVal(refFieldName).toString(), cdlItem.trim());
+	}
+
+	private static boolean matchesCdlItem(String rawValue, String cdlItem) {
+		String normalized = rawValue.replace("[", "").replace("]", "").replace("\"", "");
+		for (String token : normalized.split("[;,]")) {
+			if (cdlItem.equals(token.trim())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean checkObjectByFieldValueNull(JsonObject requestData, DbDataObject dbo, SvReader svr)
+			throws SvException {
+		if (dbo.getVal(CC.CDL_NAME) == null && dbo.getVal(CC.REF_TABLE_NAME) == null) {
+
+			String cdlItemVal = dbo.getVal(CC.CDL_ITEM_NAME) != null ? dbo.getVal(CC.CDL_ITEM_NAME).toString() : null;
+			String fieldValue = getValueFromRequestData(requestData, dbo);
+
+			if (CC.IS_NULL.equals(cdlItemVal) && fieldValue.isBlank())
+				return true;
+			if (CC.NOT_NULL.equals(cdlItemVal) && !fieldValue.isBlank())
+				return true;
+			if (CC.ZERO.equals(cdlItemVal) && !fieldValue.isBlank()) {
+				try {
+					long numericValue = Long.parseLong(fieldValue.trim());
+					return numericValue == 0L;
+				} catch (NumberFormatException e) {
+					return false;
+				}
+			}
+		}
 		return false;
 	}
 
@@ -883,20 +1188,20 @@ final class MenuHelper {
 		String jsonStr = json.toString();
 		String objectId = "0";
 		for (String key : data.keySet()) {
-			String fieldName = key.replaceFirst("\\w+\\.", CC.EMPTY_STRING);
+			String fieldName = normalizeFieldName(key);
 			if (fieldName.equals(CC.OBJECT_ID)) {
 				objectId = data.get(key).toString();
 			}
 		}
 		for (String key : data.keySet()) {
-			String fieldName = key.replaceFirst("\\w+\\.", CC.EMPTY_STRING);
+			String fieldName = normalizeFieldName(key);
 			String toReplace = "%" + fieldName + "%";
 			if (!data.get(key).isJsonNull() && jsonStr.contains(toReplace)) {
 				String replacement = data.get(key).getAsString();
 				if (fieldName.equals(CC.PARENT_ID) && data.get(key).toString().equals("0")) {
 					replacement = objectId;
 				}
-				jsonStr = jsonStr.replaceAll(toReplace, replacement);
+				jsonStr = jsonStr.replace(toReplace, replacement);
 			}
 		}
 
@@ -926,7 +1231,7 @@ final class MenuHelper {
 					DbDataObject targetDbo = svr.getObjectById(targetObjId, SvReader.getDbtByName(tableName), null);
 					if (targetDbo != null) {
 						String replacementString = targetDbo.getAsString(fieldName);
-						jsonStr = jsonStr.replaceAll("%" + placeholder + "%", replacementString);
+						jsonStr = jsonStr.replace("%" + placeholder + "%", replacementString);
 					}
 				} catch (Exception e) {
 					log4j.error("Error replacing palceholder: " + placeholder, e);
@@ -935,7 +1240,7 @@ final class MenuHelper {
 		}
 
 		try {
-			result = new Gson().fromJson(jsonStr, JsonObject.class);
+			result = GSON.fromJson(jsonStr, JsonObject.class);
 		} catch (Exception e) {
 			log4j.error(e.getMessage(), e);
 			result = data;
@@ -962,8 +1267,7 @@ final class MenuHelper {
 	 */
 	static Set<String> findPlaceholders(String searchStr) {
 		Set<String> placeholders = new HashSet<String>();
-		Pattern pattern = Pattern.compile("\\%(\\w+)\\%");
-		Matcher match = pattern.matcher(searchStr);
+		Matcher match = PLACEHOLDER_PATTERN.matcher(searchStr);
 
 		while (match.find()) {
 			placeholders.add(match.group(1));

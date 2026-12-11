@@ -2,6 +2,7 @@ package com.prtech.models;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,10 +44,12 @@ import com.prtech.svarog.SvException;
 import com.prtech.svarog.SvReader;
 import com.prtech.svarog.SvWorkflow;
 import com.prtech.svarog.SvWriter;
+import com.prtech.svarog.svCONST;
 import com.prtech.svarog_common.DbDataArray;
 import com.prtech.svarog_common.DbDataObject;
 import com.prtech.svarog_common.DbSearchCriterion;
 import com.prtech.svarog_common.DbSearchCriterion.DbCompareOperand;
+import com.prtech.svarog_common.DbSearchExpression;
 import com.prtech.svarog_common.ResponseHandler;
 import com.prtech.svarog_common.ResponseHandler.MessageType;
 
@@ -380,6 +383,236 @@ public class WsModel {
 	}
 
 	/**
+	 * Returns a summary of objects per status (custom list / custom grouped list)
+	 * for parentId
+	 *
+	 * @param sessionId   User session ID
+	 * @param tableName   Name of the target table
+	 * @param parentId    ID of the parent object
+	 * @param httpRequest HTTP servlet request
+	 *                    {@link #getObjectsByParentAndStatusList(Long, List, Long,
+	 *                    SvReader)}
+	 * 
+	 * @return JSON response with statistics array
+	 */
+	@Path("/getObjectStatistics/{sessionId}/{tableName}/{parentId}")
+	@GET
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getObjectStatistics(@PathParam("sessionId") String sessionId,
+			@PathParam("tableName") String tableName, @PathParam("parentId") Long parentId,
+			@Context HttpServletRequest httpRequest) {
+		ResponseHandler jrh = new ResponseHandler();
+		JsonObject data = new JsonObject();
+		if (Objects.isNull(tableName) || Objects.isNull(parentId)) {
+			jrh.create(MessageType.ERROR, I18n.getText("perun.error.missingParameters"), CC.EMPTY_STRING,
+					new JsonObject());
+			return Response.status(400).entity(jrh.getAll().toString()).build();
+		}
+		String localeId = SvConf.getDefaultLocale();
+		BaseObjectModel obj = null;
+		JsonArray statistics = new JsonArray();
+		try (SvReader svr = new SvReader(sessionId)) {
+			localeId = svr.getUserLocaleId(svr.getInstanceUser());
+			obj = createModel.apply(tableName);
+			if (obj == null) {
+				jrh.create(MessageType.ERROR, I18n.getText("perun.error.objectTableNotFound"), CC.EMPTY_STRING,
+						new JsonObject());
+				return Response.ok(jrh.getAll().toString()).build();
+			}
+			Map<String, String> statisticsStatusMap = obj.getObjectStatisticsStatusMap();
+			if (statisticsStatusMap != null && !statisticsStatusMap.isEmpty()) {
+				DbDataArray array = getObjectsByParentAndStatusList(parentId,
+						new ArrayList<>(statisticsStatusMap.keySet()), SvCore.getTypeIdByName(tableName), svr);
+				statistics = buildStatistics(statisticsStatusMap, array, localeId, svr);
+			}
+			data.add(CC.STATISTICS, statistics);
+		} catch (Exception e) {
+			log4j.error("General error in getObjectStatistics:", e);
+			return PerunUtil.handleException(e, jrh, "perun.error.generalError");
+		}
+
+		jrh.create(MessageType.SUCCESS, I18n.getText(localeId, "data.read"), null, data);
+		return Response.ok(jrh.getAll().toString()).build();
+	}
+
+	/**
+	 * Returns a summary of objects per status for objects that reference the given
+	 * object through a denormalised (referential) key.
+	 *
+	 * @param sessionId   User session ID
+	 * @param tableName   Name of the table that holds the referencing objects 
+	 * @param refField    Name of the referential field in that table 
+	 * @param refObjectId OBJECT_ID of the referenced object 
+	 * @param httpRequest HTTP servlet request
+	 *                    {@link #getObjectsByFieldAndStatusList(String, Long, List,
+	 *                    Long, SvReader)}
+	 *
+	 * @return JSON response with statistics array
+	 */
+	@Path("/getObjectStatisticsByRef/{sessionId}/{tableName}/{refField}/{refObjectId}")
+	@GET
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response getObjectStatisticsByRef(@PathParam("sessionId") String sessionId,
+			@PathParam("tableName") String tableName, @PathParam("refField") String refField,
+			@PathParam("refObjectId") Long refObjectId, @Context HttpServletRequest httpRequest) {
+		ResponseHandler jrh = new ResponseHandler();
+		JsonObject data = new JsonObject();
+		if (Objects.isNull(tableName) || Objects.isNull(refField) || Objects.isNull(refObjectId)) {
+			jrh.create(MessageType.ERROR, I18n.getText("perun.error.missingParameters"), CC.EMPTY_STRING,
+					new JsonObject());
+			return Response.status(400).entity(jrh.getAll().toString()).build();
+		}
+		String localeId = SvConf.getDefaultLocale();
+		BaseObjectModel obj = null;
+		JsonArray statistics = new JsonArray();
+		try (SvReader svr = new SvReader(sessionId)) {
+			localeId = svr.getUserLocaleId(svr.getInstanceUser());
+			obj = createModel.apply(tableName);
+			if (obj == null) {
+				jrh.create(MessageType.ERROR, I18n.getText("perun.error.objectTableNotFound"), CC.EMPTY_STRING,
+						new JsonObject());
+				return Response.ok(jrh.getAll().toString()).build();
+			}
+			// only allow real referential fields, so nobody can filter on arbitrary columns
+			DbDataObject fieldDbo = obj.getTableFields().get(refField.toUpperCase());
+			if (fieldDbo == null || fieldDbo.getVal(CC.REFERENTIAL_TABLE) == null) {
+				jrh.create(MessageType.ERROR, I18n.getText("perun.error.missingParameters"), CC.EMPTY_STRING,
+						new JsonObject());
+				return Response.status(400).entity(jrh.getAll().toString()).build();
+			}
+			Map<String, String> statisticsStatusMap = obj.getObjectStatisticsStatusMap();
+			if (statisticsStatusMap != null && !statisticsStatusMap.isEmpty()) {
+				DbDataArray array = getObjectsByFieldAndStatusList(refField.toUpperCase(), refObjectId,
+						new ArrayList<>(statisticsStatusMap.keySet()), SvCore.getTypeIdByName(tableName), svr);
+				statistics = buildStatistics(statisticsStatusMap, array, localeId, svr);
+			}
+			data.add(CC.STATISTICS, statistics);
+		} catch (Exception e) {
+			log4j.error("General error in getObjectStatisticsByRef:", e);
+			return PerunUtil.handleException(e, jrh, "perun.error.generalError");
+		}
+
+		jrh.create(MessageType.SUCCESS, I18n.getText(localeId, "data.read"), null, data);
+		return Response.ok(jrh.getAll().toString()).build();
+	}
+
+	public static String getLabelCodeByCodelist(String codeList, String codeValue, SvReader svr) throws SvException {
+		DbDataObject dboLabel = null;
+		DbReader dbr = new DbReader();
+		DbDataArray dataEntry = dbr.searchObjectsBySingleFilter(DbCompareOperand.EQUAL, svCONST.OBJECT_TYPE_CODE,
+				"PARENT_CODE_VALUE", codeList, svr);
+		if (!dataEntry.isEmpty()) {
+			for (int i = 0; i < dataEntry.size(); ++i) {
+				DbDataObject entry = dataEntry.get(i);
+				if (entry.getAsString("CODE_VALUE").equals(codeValue)) {
+					dboLabel = entry;
+					break;
+				}
+			}
+		}
+		if (dboLabel != null) {
+			return dboLabel.getVal("LABEL_CODE").toString();
+		}
+		return null;
+	}
+
+	/**
+	 * returns child objects for the given parent id and status list.
+	 *
+	 * @param parentId   ID of the parent object
+	 * @param statusList List of statuses to include
+	 * @param typeId     Object type ID of the target table
+	 *
+	 * @throws SvException
+	 */
+	private DbDataArray getObjectsByParentAndStatusList(Long parentId, List<String> statusList, Long typeId,
+			SvReader svr) throws SvException {
+		DbSearchCriterion dbc1 = new DbSearchCriterion(CC.PARENT_ID, DbCompareOperand.EQUAL, parentId);
+		DbSearchExpression dbse = new DbSearchExpression().addDbSearchItem(dbc1);
+		DbSearchExpression dbseStatus = new DbSearchExpression();
+		for (String status : statusList) {
+			DbSearchCriterion crit = new DbSearchCriterion(CC.STATUS, DbCompareOperand.EQUAL, status);
+			crit.setNextCritOperand("OR");
+			dbseStatus.addDbSearchItem(crit);
+		}
+		if (!dbseStatus.getExprList().isEmpty()) {
+			dbse.addDbSearchItem(dbseStatus);
+		}
+		return svr.getObjects(dbse, typeId, null, null, null);
+	}
+
+	/**
+	 * returns objects of the given type where the given field equals the given
+	 * value and the status is in the status list.
+	 *
+	 * @param fieldName  Field to filter on (any referential field)
+	 * @param value      Value of the field 
+	 * @param statusList List of statuses to include
+	 * @param typeId     Object type ID of the target table
+	 *
+	 * @throws SvException
+	 */
+	private DbDataArray getObjectsByFieldAndStatusList(String fieldName, Long value, List<String> statusList,
+			Long typeId, SvReader svr) throws SvException {
+		DbSearchCriterion dbc1 = new DbSearchCriterion(fieldName, DbCompareOperand.EQUAL, value);
+		DbSearchExpression dbse = new DbSearchExpression().addDbSearchItem(dbc1);
+		DbSearchExpression dbseStatus = new DbSearchExpression();
+		for (String status : statusList) {
+			DbSearchCriterion crit = new DbSearchCriterion(CC.STATUS, DbCompareOperand.EQUAL, status);
+			crit.setNextCritOperand("OR");
+			dbseStatus.addDbSearchItem(crit);
+		}
+		if (!dbseStatus.getExprList().isEmpty()) {
+			dbse.addDbSearchItem(dbseStatus);
+		}
+		return svr.getObjects(dbse, typeId, null, null, null);
+	}
+
+	private static Map<String, Integer> countObjectsByStatus(DbDataArray array) {
+		Map<String, Integer> counts = new HashMap<>();
+		if (array != null) {
+			for (DbDataObject dbo : array.getItems()) {
+				counts.put(dbo.getStatus(), counts.getOrDefault(dbo.getStatus(), 0) + 1);
+			}
+		}
+		return counts;
+	}
+
+	private JsonArray buildStatistics(Map<String, String> statusMap, DbDataArray array, String localeId, SvReader svr)
+			throws SvException {
+		Map<String, String> statusLabels = new LinkedHashMap<>();
+		for (Map.Entry<String, String> entry : statusMap.entrySet()) {
+			statusLabels.put(entry.getKey(), entry.getValue() != null ? entry.getValue()
+					: getLabelCodeByCodelist("OBJ_STATUS", entry.getKey(), svr));
+		}
+		return buildStatistics(statusLabels, array, labelCode -> I18n.getText(localeId, labelCode));
+	}
+
+	static JsonArray buildStatistics(Map<String, String> statusLabels, DbDataArray array,
+			Function<String, String> localize) {
+		JsonArray statistics = new JsonArray();
+		Map<String, Integer> counts = countObjectsByStatus(array);
+		Map<String, Integer> countsByLabel = new LinkedHashMap<>();
+		for (Map.Entry<String, String> entry : statusLabels.entrySet()) {
+			String labelCode = entry.getValue();
+			countsByLabel.put(labelCode,
+					countsByLabel.getOrDefault(labelCode, 0) + counts.getOrDefault(entry.getKey(), 0));
+		}
+		for (Map.Entry<String, Integer> entry : countsByLabel.entrySet()) {
+			JsonObject item = new JsonObject();
+			item.addProperty("label", localize.apply(entry.getKey()));
+			item.addProperty("value", entry.getValue());
+			statistics.add(item);
+		}
+		Integer total = countsByLabel.values().stream().mapToInt(Integer::intValue).sum();
+		JsonObject item = new JsonObject();
+		item.addProperty("label", localize.apply("perun.statistics.label.total_number"));
+		item.addProperty("value", total);
+		statistics.add(item);
+		return statistics;
+	}
+
+	/**
 	 * Returns the JSON schema for a given table model.
 	 *
 	 * @param sessionId   User session ID (header param)
@@ -429,6 +662,21 @@ public class WsModel {
 		return resultJsonArray;
 	}
 
+	/**
+	 * Converts a raw boolean JSON value into a display-friendly "Yes"/"No" string
+	 * for grid rendering. Non-boolean values pass through unchanged.
+	 *
+	 * @param value raw JSON value as read from the DbDataObject
+	 * @return "Yes"/"No" JsonPrimitive when the input is a JSON boolean, otherwise
+	 *         the original value
+	 */
+	private static JsonElement normalizeBooleanForDisplay(JsonElement value) {
+		if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()) {
+			return new JsonPrimitive(value.getAsBoolean() ? "Yes" : "No");
+		}
+		return value;
+	}
+
 	public static LinkedHashMap<String, JsonElement> getDbDataObjectsAsLinkedHashMap(DbDataObject dbo, String tableName,
 			boolean skipRepoFields, SvReader svr) throws SvException {
 		DbDataObject dboField = null;
@@ -439,6 +687,10 @@ public class WsModel {
 		Gson gson = new Gson();
 		if (svr != null)
 			localeId[0] = svr.getUserLocaleId(svr.getInstanceUser());
+
+		// Denormalization writes are deferred to a second pass.
+		List<Runnable> pendingDenormalizations = new ArrayList<>();
+
 		for (Entry<String, JsonElement> tempConverted : convertedJObj.entrySet()) {
 			if (!tempConverted.getKey().equals("values")) {
 				if (!skipRepoFields) {
@@ -461,15 +713,14 @@ public class WsModel {
 							} else if (dboField != null && dboField.getVal(CC.SV_MULTISELECT) != null
 									&& dboField.getVal(CC.SV_MULTISELECT).equals(true)) {
 								String fieldValue = value.getValue().getAsString().replace("[", "").replace("]", "");
-								String valueString = "";
-
 								Long codeListId = dboField.getVal(CC.CODE_LIST_ID) != null
 										? dboField.getAsLong(CC.CODE_LIST_ID)
 										: null;
-								String[] values = fieldValue.toString().split(multiSelectOperator);
-								valueString = String.join(", ", Arrays.stream(values).map(val -> {
+								String[] values = fieldValue.split(multiSelectOperator);
+								String valueString = String.join(", ", Arrays.stream(values).map(val -> {
 									try {
-										return PerunUtil.translateCodeValueForField(codeListId, val, localeId[0], svr);
+										return PerunUtil.translateCodeValueForField(codeListId, val.trim(), localeId[0],
+												svr);
 									} catch (SvException e) {
 										return null;
 									}
@@ -477,7 +728,8 @@ public class WsModel {
 								lhmObj.put(tableName + "." + value.getKey().toUpperCase(),
 										new JsonPrimitive(valueString));
 							} else {
-								lhmObj.put(tableName + "." + value.getKey().toUpperCase(), value.getValue());
+								lhmObj.put(tableName + "." + value.getKey().toUpperCase(),
+										normalizeBooleanForDisplay(value.getValue()));
 							}
 
 							if (dboField != null && dboField.getVal(CC.REFERENTIAL_FIELD) != null
@@ -488,33 +740,51 @@ public class WsModel {
 								if (guiMetadata != null && guiMetadata.has(CC.REACT)) {
 									JsonObject jsonreactGUI = guiMetadata.get(CC.REACT).getAsJsonObject();
 									if (jsonreactGUI != null && jsonreactGUI.has(CC.DENORMALIZED_MNEMONIC)) {
-										DbDataObject denormalizedField = DbReader.findField(
-												dboField.getVal(CC.REFERENTIAL_TABLE).toString(),
-												jsonreactGUI.get(CC.DENORMALIZED_MNEMONIC).getAsString(), svr);
-										DbDataObject denormalizedData = getDbDataObjectFromDenormalizedField(
-												dboField.getVal(CC.REFERENTIAL_TABLE).toString(),
-												dboField.getVal(CC.REFERENTIAL_FIELD).toString(),
-												dbo.getVal(value.getKey().toUpperCase()), svr);
-										if (denormalizedField != null && denormalizedData != null) {
-											lhmObj.put(
-													dboField.getVal(CC.REFERENTIAL_TABLE).toString() + "."
-															+ jsonreactGUI.get(CC.DENORMALIZED_MNEMONIC).getAsString(),
-													gson.toJsonTree(denormalizedData.getVal(
-															jsonreactGUI.get(CC.DENORMALIZED_MNEMONIC).getAsString())));
-										}
+										final String srcFieldName = value.getKey().toUpperCase();
+										final String refTable = dboField.getVal(CC.REFERENTIAL_TABLE).toString();
+										final String refField = dboField.getVal(CC.REFERENTIAL_FIELD).toString();
+										final String mnemonic = jsonreactGUI.get(CC.DENORMALIZED_MNEMONIC)
+												.getAsString();
+										final Object fkValue = dbo.getVal(srcFieldName);
+
+										pendingDenormalizations.add(() -> {
+											try {
+												DbDataObject denormalizedField = DbReader.findField(refTable, mnemonic,
+														svr);
+												DbDataObject denormalizedData = getDbDataObjectFromDenormalizedField(
+														refTable, refField, fkValue, svr);
+												if (denormalizedField != null && denormalizedData != null) {
+													String candidateKey = refTable + "." + mnemonic;
+													if (lhmObj.containsKey(candidateKey)) {
+														candidateKey = tableName + "." + srcFieldName + "_" + mnemonic;
+													}
+													lhmObj.put(candidateKey,
+															gson.toJsonTree(denormalizedData.getVal(mnemonic)));
+												}
+											} catch (SvException e) {
+												log4j.warn(
+														"Failed to resolve denormalized field " + mnemonic + " on "
+																+ refTable + " for " + tableName + "." + srcFieldName,
+														e);
+											}
+										});
 									}
 								}
-
 							}
 						} else {
-							lhmObj.put(tableName + "." + value.getKey().toUpperCase(), value.getValue());
+							lhmObj.put(tableName + "." + value.getKey().toUpperCase(),
+									normalizeBooleanForDisplay(value.getValue()));
 						}
 					}
 				}
 			}
 		}
-		return lhmObj;
 
+		// Second pass: resolves all denormalized fields now that every real
+		// column has already been written — order-independent.
+		pendingDenormalizations.forEach(Runnable::run);
+
+		return lhmObj;
 	}
 
 	public static DbDataObject getDbDataObjectFromDenormalizedField(String tableName, String fieldName,

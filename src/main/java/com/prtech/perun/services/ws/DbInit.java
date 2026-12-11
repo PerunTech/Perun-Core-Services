@@ -4,6 +4,7 @@ import java.util.ArrayList;
 
 import com.prtech.menu.manager.CC;
 import com.prtech.svarog.Sv;
+import com.prtech.svarog.svCONST;
 import com.prtech.svarog_common.DbDataField;
 import com.prtech.svarog_common.DbDataField.DbFieldType;
 import com.prtech.svarog_common.DbDataObject;
@@ -198,8 +199,7 @@ public class DbInit implements IDbInit {
 		dbf8.setDbFieldSize(100);
 		dbf8.setIsNull(true);
 		dbf8.setLabel_code("perun_menu.svarog_acl_label");
-		dbf8.setGui_metadata(
-				"{\"react\":{\"filterable\":true,\"visible\":true,\"resizable\":true,\"editable\":true,\"uischema\":{\"ui:widget\":\"hidden\"}}}");
+		dbf8.setGui_metadata("{\"react\":{\"filterable\":true,\"visible\":true,\"resizable\":true,\"editable\":true}}");
 
 		// internal category
 		DbDataField dbf9 = new DbDataField();
@@ -240,6 +240,8 @@ public class DbInit implements IDbInit {
 		dbe.setIsRepoTable(false);
 		dbe.setLabel_code("perun_menu_conf");
 		dbe.setUse_cache(false);
+		dbe.setIsConfigTable(true);
+		dbe.setConfigColumnName(CC.MENU_CODE);
 
 		DbDataField dbf1 = new DbDataField();
 		dbf1.setDbFieldName("PKID");
@@ -296,7 +298,8 @@ public class DbInit implements IDbInit {
 		dbf8.setDbFieldName(CC.MENU_CODE);
 		dbf8.setDbFieldType(DbFieldType.NVARCHAR);
 		dbf8.setDbFieldSize(50);
-		dbf8.setIsNull(true);
+		dbf8.setIsUnique(true);
+		dbf8.setIsNull(false);
 		dbf8.setLabel_code("perun_menu_conf.menu_code");
 
 		DbDataField[] dbTableFields = new DbDataField[8];
@@ -464,6 +467,32 @@ public class DbInit implements IDbInit {
 		return dbe;
 	}
 
+	private static DbDataObject createUserGroupCardAccessLinkType() {
+		DbDataObject dbLink = new DbDataObject();
+		dbLink.setObjectType(svCONST.OBJECT_TYPE_LINK_TYPE);
+		dbLink.setVal(Rc.LINK_TYPE, "LINK_CARD_VISIBILITY_BY_GROUP");
+		dbLink.setVal("LINK_TYPE_DESCRIPTION", "link between USER_GROUP and PERUN_PLUGIN");
+		dbLink.setVal(Rc.LINK_OBJECT_TYPE1, svCONST.OBJECT_TYPE_GROUP);
+		dbLink.setVal(Rc.LINK_OBJECT_TYPE2, svCONST.OBJECT_TYPE_PERUN_PLUGIN);
+		return dbLink;
+	}
+
+	/**
+	 * SvFileStore resolves getLinkType(LINK_FILE, <linked type>, OBJECT_TYPE_FILE) before it reads
+	 * or writes anything, and svarog only ships LINK_FILE for JOB_TYPE and ACTION. Without this the
+	 * lookup returns null and getObjectsByLinkedId fails, so help documents cannot be attached to a
+	 * plugin row at all. Direction matters: the cache key is linkType.type1.type2.
+	 */
+	private static DbDataObject createPluginFileLinkType() {
+		DbDataObject dbLink = new DbDataObject();
+		dbLink.setObjectType(svCONST.OBJECT_TYPE_LINK_TYPE);
+		dbLink.setVal(Rc.LINK_TYPE, "LINK_FILE");
+		dbLink.setVal("LINK_TYPE_DESCRIPTION", "link between PERUN_PLUGIN and FILE");
+		dbLink.setVal(Rc.LINK_OBJECT_TYPE1, svCONST.OBJECT_TYPE_PERUN_PLUGIN);
+		dbLink.setVal(Rc.LINK_OBJECT_TYPE2, svCONST.OBJECT_TYPE_FILE);
+		return dbLink;
+	}
+
 	@Override
 	public ArrayList<DbDataTable> getCustomObjectTypes() {
 		DbDataTable dbtt = null;
@@ -486,6 +515,8 @@ public class DbInit implements IDbInit {
 	@Override
 	public ArrayList<DbDataObject> getCustomObjectInstances() {
 		ArrayList<DbDataObject> dbtList = new ArrayList<DbDataObject>();
+		dbtList.add(createUserGroupCardAccessLinkType());
+		dbtList.add(createPluginFileLinkType());
 		return dbtList;
 	}
 

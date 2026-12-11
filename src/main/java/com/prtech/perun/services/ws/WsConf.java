@@ -1,9 +1,13 @@
 package com.prtech.perun.services.ws;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 import javax.servlet.http.HttpServletRequest;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
@@ -32,6 +36,8 @@ import com.prtech.svarog.SvPerunInstance;
 import com.prtech.svarog.SvPerunManager;
 import com.prtech.svarog.SvReader;
 import com.prtech.svarog.SvWriter;
+import com.prtech.svarog.svCONST;
+import com.prtech.svarog_common.DbDataArray;
 import com.prtech.svarog_common.DbDataObject;
 import com.prtech.svarog_common.ResponseHandler;
 import com.prtech.svarog_common.ResponseHandler.MessageType;
@@ -301,18 +307,25 @@ public class WsConf {
 			} else {
 				accessCard = false;
 			}
-
-//			if (accessCard) {
+//				if (accessCard) {
 			JsonObject jObj = new JsonObject();
-			for (Entry<String, SvPerunInstance> plugins : spm.getPerunPlugins()) {
+			List<Entry<String, SvPerunInstance>> pluginsList = spm.getPerunPlugins();
+			Set<Long> visiblePluginIds = getVisiblePluginsForUser(pluginsList, svr).stream()
+					.map(p -> p.getValue().getDboPlugin().getObjectId()).collect(Collectors.toSet());
+			for (Entry<String, SvPerunInstance> plugins : pluginsList) {
 				SvPerunInstance dbocard = plugins.getValue();
 				jObj = new JsonObject();
 				jObj.addProperty("id", dbocard.getPlugin().getContextName());
 				jObj.addProperty("title", I18n.getText(localeId, dbocard.getLabelCode()));
 				jObj.addProperty("text", I18n.getLongText(localeId, dbocard.getLabelCode()));
-				jObj.addProperty("cardHidden", cardIsHidden(dbocard.getDboPlugin()));
+				boolean hidden = cardIsHidden(dbocard.getDboPlugin());
+				if (!svr.isAdmin() && !visiblePluginIds.isEmpty()
+						&& !visiblePluginIds.contains(dbocard.getDboPlugin().getObjectId())) {
+					hidden = true;
+				}
+				jObj.addProperty("cardHidden", hidden);
 				if (!svr.isAdmin()) {
-
+					
 					jObj.addProperty("cardDirectAccess", manageCardAccess(dbocard.getDboPlugin(), svr));
 				} else {
 					jObj.addProperty("cardDirectAccess", false);
@@ -351,11 +364,43 @@ public class WsConf {
 		return jArray;
 	}
 
+	private List<Entry<String, SvPerunInstance>> getVisiblePluginsForUser(
+			List<Entry<String, SvPerunInstance>> pluginsList, SvReader svr) throws SvException {
+
+		if (svr.isAdmin())
+			return pluginsList;
+		else {
+			List<Entry<String, SvPerunInstance>> visiblePluginsForUser = new ArrayList<Entry<String, SvPerunInstance>>();
+			try {
+				DbDataObject defaultUserGroup = svr.getDefaultUserGroup();
+				DbDataObject linkType = SvCore.getLinkType("LINK_CARD_VISIBILITY_BY_GROUP",
+						SvCore.getDbt(svCONST.OBJECT_TYPE_GROUP), SvCore.getDbt(svCONST.OBJECT_TYPE_PERUN_PLUGIN));
+				if (linkType != null) {
+					DbDataArray linkedPlugins = svr.getObjectsByLinkedId(defaultUserGroup.getObjectId(),
+							svCONST.OBJECT_TYPE_GROUP, linkType, svCONST.OBJECT_TYPE_PERUN_PLUGIN, false, null, null,
+							null);
+					Set<Long> linkedPluginsIds = linkedPlugins.getItems().stream().map(p -> p.getObjectId())
+							.collect(Collectors.toSet());
+					visiblePluginsForUser = pluginsList.stream()
+							.filter(p -> linkedPluginsIds.contains(p.getValue().getDboPlugin().getObjectId()))
+							.collect(Collectors.toList());
+				}
+			} catch (Exception e) {
+				log4j.error("Error at getVisiblePluginsForUser", e);
+			}
+			return visiblePluginsForUser;
+		}
+	}
+
 	private boolean cardIsHidden(DbDataObject dboPlugin) throws SvException {
 
 		boolean hidden = false;
 		try {
-			JsonObject meta = (JsonObject) dboPlugin.getVal(Sv.GUI_METADATA);
+			JsonObject meta = null;
+			if (dboPlugin.getVal(Sv.GUI_METADATA) instanceof String)
+				meta = (new Gson()).fromJson((String) dboPlugin.getVal(Sv.GUI_METADATA), JsonObject.class);
+			else
+				meta = (JsonObject) dboPlugin.getVal(Sv.GUI_METADATA);
 			if (meta != null && meta.has("cardHidden"))
 				hidden = meta.get("cardHidden").getAsBoolean();
 		} catch (Exception e) {
@@ -368,7 +413,11 @@ public class WsConf {
 
 		boolean hasReducer = false;
 		try {
-			JsonObject meta = (JsonObject) dboPlugin.getVal(Sv.GUI_METADATA);
+			JsonObject meta = null;
+			if (dboPlugin.getVal(Sv.GUI_METADATA) instanceof String)
+				meta = (new Gson()).fromJson((String) dboPlugin.getVal(Sv.GUI_METADATA), JsonObject.class);
+			else
+				meta = (JsonObject) dboPlugin.getVal(Sv.GUI_METADATA);
 			if (meta != null && meta.has("hasPersistReducer"))
 				hasReducer = meta.get("hasPersistReducer").getAsBoolean();
 		} catch (Exception e) {
@@ -382,7 +431,11 @@ public class WsConf {
 		boolean directAccess = false;
 		JsonArray groupAccess = new JsonArray();
 		try {
-			JsonObject meta = (JsonObject) dboPlugin.getVal(Sv.GUI_METADATA);
+			JsonObject meta = null;
+			if (dboPlugin.getVal(Sv.GUI_METADATA) instanceof String)
+				meta = (new Gson()).fromJson((String) dboPlugin.getVal(Sv.GUI_METADATA), JsonObject.class);
+			else
+				meta = (JsonObject) dboPlugin.getVal(Sv.GUI_METADATA);
 
 			if (meta != null && meta.has("directAccess"))
 				directAccess = meta.get("directAccess").getAsBoolean();
