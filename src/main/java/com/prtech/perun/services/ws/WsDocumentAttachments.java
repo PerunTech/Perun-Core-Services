@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.locks.ReentrantLock;
 
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
@@ -128,8 +129,9 @@ public class WsDocumentAttachments {
 		if (input == null || details == null || details.getFileName() == null) {
 			return Response.status(Response.Status.BAD_REQUEST).build();
 		}
-		String lock = lockKey(table, id);
-		if (!SvLock.getLock(lock, false)) {
+		String lockKey = lockKey(table, id);
+		ReentrantLock lock = SvLock.getLock(lockKey, false, 0);
+		if (lock == null) {
 			return Response.status(Response.Status.CONFLICT).build();
 		}
 		try (SvReader reader = new SvReader(sessionId); SvFileStore files = new SvFileStore(reader)) {
@@ -171,7 +173,7 @@ public class WsDocumentAttachments {
 		} catch (IOException | SvException e) {
 			return PerunUtil.handleException(e, "Could not save configured attachment");
 		} finally {
-			SvLock.releaseLock(lock);
+			SvLock.releaseLock(lockKey, lock);
 		}
 	}
 
