@@ -34,7 +34,7 @@ import com.prtech.svarog_common.DbSearchCriterion;
 import com.prtech.svarog_common.DbSearchExpression;
 
 public final class DocumentAttachmentConfig {
-	public static final String CONFIG_TABLE = "DOCUMENT_ATTACHMENT_CONFIG";
+	public static final String CONFIG_TABLE = "DOC_ATTACHMENT_CONFIG";
 
 	private static final String CONTEXT_CODE = "CONTEXT_CODE";
 	private static final String PARENT_TYPE_ID = "PARENT_TYPE_ID";
@@ -53,7 +53,7 @@ public final class DocumentAttachmentConfig {
 
 	public static DbDataTable createConfigTable() {
 		String uniqueKey = "uq_doc_attachment_config";
-		return table(CONFIG_TABLE,
+		return table(
 				uniqueField(CONTEXT_CODE, NVARCHAR, 80, uniqueKey),
 				uniqueField(PARENT_TYPE_ID, NUMERIC, 18, uniqueKey),
 				uniqueField(DOCUMENT_TYPE, NVARCHAR, 80, uniqueKey),
@@ -176,10 +176,10 @@ public final class DocumentAttachmentConfig {
 		return field;
 	}
 
-	private static DbDataTable table(String name, DbDataField... fields) {
-		String label = name.toLowerCase(Locale.ROOT);
+	private static DbDataTable table(DbDataField... fields) {
+		String label = "document_attachment_config";
 		DbDataTable table = new DbDataTable();
-		table.setDbTableName(name);
+		table.setDbTableName(CONFIG_TABLE);
 		table.setDbRepoName("{MASTER_REPO}");
 		table.setDbSchema("{DEFAULT_SCHEMA}");
 		table.setIsSystemTable(false);
