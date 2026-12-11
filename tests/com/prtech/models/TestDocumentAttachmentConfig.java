@@ -15,6 +15,7 @@ import java.util.Set;
 import org.junit.Test;
 
 import com.prtech.perun.services.ws.DbInit;
+import com.prtech.svarog.svCONST;
 import com.prtech.svarog_common.DbDataField;
 import com.prtech.svarog_common.DbDataObject;
 import com.prtech.svarog_common.DbDataTable;
@@ -65,8 +66,22 @@ public class TestDocumentAttachmentConfig {
 		assertEquals(Set.of(), DocumentAttachmentConfig.getGroupIds(config, DELETE));
 	}
 
+	@Test
+	public void acceptsBuiltInSvarogGroupsAlongsideCustomGroups() {
+		DbDataObject config = new DbDataObject();
+		DocumentAttachmentConfig.setGroupIds(config, READ, List.of(svCONST.SID_ADMINISTRATORS, svCONST.SID_USERS, 42L));
+		DocumentAttachmentConfig.setGroupIds(config, UPLOAD, List.of(svCONST.SID_ADMINISTRATORS));
+
+		assertEquals(Set.of(svCONST.SID_ADMINISTRATORS, svCONST.SID_USERS, 42L),
+				DocumentAttachmentConfig.getGroupIds(config, READ));
+		assertEquals(EnumSet.of(READ, UPLOAD),
+				DocumentAttachmentConfig.collectAllowedActions(config, Set.of(svCONST.SID_ADMINISTRATORS)));
+		assertEquals(EnumSet.of(READ),
+				DocumentAttachmentConfig.collectAllowedActions(config, Set.of(svCONST.SID_USERS)));
+	}
+
 	@Test(expected = IllegalArgumentException.class)
 	public void rejectsInvalidGroupIdsWhenConfiguringPermissions() {
-		DocumentAttachmentConfig.setGroupIds(new DbDataObject(), DELETE, List.of(-1L));
+		DocumentAttachmentConfig.setGroupIds(new DbDataObject(), DELETE, List.of(svCONST.SID_NOBODY));
 	}
 }

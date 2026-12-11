@@ -140,7 +140,7 @@ public final class DocumentAttachmentConfig {
 					return Set.of();
 				}
 				long groupId = Long.parseLong(group.getAsString());
-				if (groupId <= 0) {
+				if (!isUserGroupId(groupId)) {
 					return Set.of();
 				}
 				groupIds.add(groupId);
@@ -158,8 +158,8 @@ public final class DocumentAttachmentConfig {
 	public static void setGroupIds(DbDataObject config, Action action, Collection<Long> groupIds) {
 		TreeSet<Long> sortedGroups = new TreeSet<>();
 		for (Long groupId : groupIds) {
-			if (groupId == null || groupId <= 0) {
-				throw new IllegalArgumentException("Expected a positive user group ID");
+			if (groupId == null || !isUserGroupId(groupId)) {
+				throw new IllegalArgumentException("Expected a Svarog user group ID");
 			}
 			sortedGroups.add(groupId);
 		}
@@ -168,6 +168,10 @@ public final class DocumentAttachmentConfig {
 			groups.add(groupId.toString());
 		}
 		config.setVal(action.groupField(), groups.toString());
+	}
+
+	private static boolean isUserGroupId(long groupId) {
+		return groupId > 0 || groupId == svCONST.SID_ADMINISTRATORS || groupId == svCONST.SID_USERS;
 	}
 
 	private static DbDataField groupField(Action action) {
