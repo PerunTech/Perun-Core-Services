@@ -67,6 +67,10 @@ public class WsDocumentAttachments {
 				JsonObject document = new JsonObject();
 				document.addProperty("code", code);
 				document.addProperty("label", I18n.getText(locale, row.getAsString("DOCUMENT_LABEL")));
+				String printTemplate = row.getAsString(DocumentAttachmentConfig.PRINT_TEMPLATE_PATH);
+				if (printTemplate != null && !printTemplate.isBlank()) {
+					document.addProperty("printTemplatePath", printTemplate);
+				}
 				document.addProperty("required", Boolean.TRUE.equals(row.getVal("REQUIRED")));
 				document.addProperty("upload", actions.contains(Action.UPLOAD));
 				document.addProperty("replace", actions.contains(Action.REPLACE));
