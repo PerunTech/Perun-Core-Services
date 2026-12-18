@@ -8,6 +8,7 @@ import static com.prtech.svarog_common.DbDataField.DbFieldType.NUMERIC;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -36,6 +37,11 @@ public class TestDocumentAttachmentConfig {
 		assertEquals(Integer.valueOf(0), pkid.getDbFieldScale());
 		assertEquals(Boolean.FALSE, pkid.getIsNull());
 		assertEquals(Boolean.TRUE, pkid.getIsPrimaryKey());
+		DbDataField printPath = Arrays.stream(table.getDbTableFields())
+				.filter(field -> DocumentAttachmentConfig.PRINT_TEMPLATE_PATH.equals(field.getDbFieldName()))
+				.findFirst().orElseThrow();
+		assertEquals(Boolean.TRUE, printPath.getIsNull());
+		assertEquals("document_attachment_config.print_template_path", printPath.getLabel_code());
 	}
 	@Test
 	public void combinesGrantsForTheSameDocumentAcrossUserGroups() {

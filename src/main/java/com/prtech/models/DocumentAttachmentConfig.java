@@ -35,6 +35,7 @@ import com.prtech.svarog_common.DbSearchExpression;
 
 public final class DocumentAttachmentConfig {
 	public static final String CONFIG_TABLE = "DOC_ATTACHMENT_CONFIG";
+	public static final String PRINT_TEMPLATE_PATH = "PRINT_TEMPLATE_PATH";
 
 	private static final String CONTEXT_CODE = "CONTEXT_CODE";
 	private static final String PARENT_TYPE_ID = "PARENT_TYPE_ID";
@@ -53,11 +54,14 @@ public final class DocumentAttachmentConfig {
 
 	public static DbDataTable createConfigTable() {
 		String uniqueKey = "uq_doc_attachment_config";
+		DbDataField printTemplatePath = field(PRINT_TEMPLATE_PATH, NVARCHAR, 500);
+		printTemplatePath.setIsNull(true);
 		return table(
 				uniqueField(CONTEXT_CODE, NVARCHAR, 80, uniqueKey),
 				uniqueField(PARENT_TYPE_ID, NUMERIC, 18, uniqueKey),
 				uniqueField(DOCUMENT_TYPE, NVARCHAR, 80, uniqueKey),
 				field("DOCUMENT_LABEL", NVARCHAR, 200),
+				printTemplatePath,
 				field("SORT_ORDER", NUMERIC, 9),
 				field("REQUIRED", BOOLEAN, 0),
 				field("MAX_FILES", NUMERIC, 9),
