@@ -287,6 +287,7 @@ public class DbInit implements IDbInit {
 		dbf6.setDbFieldType(DbFieldType.NVARCHAR);
 		dbf6.setDbFieldSize(50);
 		dbf6.setIsNull(true);
+		dbf6.setUnique_constraint_name("UNQ_MENU_CONF");
 		dbf6.setLabel_code("perun_menu_conf.cdl_name");
 
 		DbDataField dbf7 = new DbDataField();
@@ -294,6 +295,7 @@ public class DbInit implements IDbInit {
 		dbf7.setDbFieldType(DbFieldType.NVARCHAR);
 		dbf7.setDbFieldSize(50);
 		dbf7.setIsNull(true);
+		dbf7.setUnique_constraint_name("UNQ_MENU_CONF");
 		dbf7.setLabel_code("perun_menu_conf.cdl_item_name");
 
 		DbDataField dbf8 = new DbDataField();
@@ -301,6 +303,7 @@ public class DbInit implements IDbInit {
 		dbf8.setDbFieldType(DbFieldType.NVARCHAR);
 		dbf8.setDbFieldSize(50);
 		dbf8.setIsUnique(true);
+		dbf8.setUnique_constraint_name("UNQ_MENU_CONF");
 		dbf8.setIsNull(false);
 		dbf8.setLabel_code("perun_menu_conf.menu_code");
 
