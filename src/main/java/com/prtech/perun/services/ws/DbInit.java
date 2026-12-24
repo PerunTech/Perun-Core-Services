@@ -302,7 +302,7 @@ public class DbInit implements IDbInit {
 		dbf8.setDbFieldName(CC.MENU_CODE);
 		dbf8.setDbFieldType(DbFieldType.NVARCHAR);
 		dbf8.setDbFieldSize(50);
-		dbf8.setIsUnique(true);
+		dbf8.setIsUnique(false);
 		dbf8.setUnique_constraint_name("UNQ_MENU_CONF");
 		dbf8.setIsNull(false);
 		dbf8.setLabel_code("perun_menu_conf.menu_code");
